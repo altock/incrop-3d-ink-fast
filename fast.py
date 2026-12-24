@@ -8,7 +8,9 @@
 The model weights are the same in every mode. No mode reads anything outside the cube.
 
 The window loop, blend and sign rule follow predict_surface in incrop_3d_ink.py. The kernels are villa's own
-(dinovol_2.model.patch_encode_decode and vesuvius...winding_models.triton_kernels, MIT).
+(dinovol_2.model.patch_encode_decode and vesuvius...winding_models.triton_kernels). normalise() is ported from
+villa's vc_reader (transforms/shared/percentile.hpp and transforms/cpu/normalization.hpp at f182f60). villa is MIT,
+Copyright (c) 2024 Vesuvius Challenge: see THIRD_PARTY_NOTICES.md.
 """
 import bisect
 import functools
@@ -64,14 +66,25 @@ def _fixed_axes(module, tokens, shape):
     return [(torch.arange(0.5, size, device=device, dtype=dtype) - size / 2) / tokens + 0.5 for size in shape]
 
 
+def fused_kernels_missing():
+    """Why villa's fused kernels cannot run on this machine, or None. villa itself falls back without a word."""
+    if not importlib.import_module("vesuvius.neural_tracing.winding_models.triton_kernels").HAS_TRITON:
+        return "the triton package is missing"
+    if torch.cuda.get_device_capability()[0] < 8:
+        return "they need an NVIDIA GPU of the Ampere generation (RTX 30) or later"
+    return None
+
+
 def tune(model, mode):
     """Set the model up for `mode`. Call it once, right after loading: it is not meant to be undone."""
     if mode.fused:
         layers = importlib.import_module("dinovol_2.model.patch_encode_decode")
         embed = model.backbone.down_projection
-        for m in embed.modules():
-            if isinstance(m, layers.LayerNormNd):
-                m.backend = "triton"
+        norms = [m for m in embed.modules() if isinstance(m, layers.LayerNormNd)]
+        if not norms:
+            raise RuntimeError("found no normalisation layers to speed up: use the villa commit in the README")
+        for m in norms:
+            m.backend = "triton"
         for m in embed.modules():
             if isinstance(m, layers.ConvDropoutNormReLU):  # the test its constructor makes, for the new backend
                 m.fuse_norm_relu = (
@@ -87,9 +100,11 @@ def tune(model, mode):
         model.decoder.forward = functools.partial(_decoder_forward, model.decoder)
     if mode.rope_tokens:
         rope = importlib.import_module("dinovol_2.model.rope")
-        for m in model.backbone.modules():
-            if isinstance(m, rope._BaseRopePositionEmbedding):
-                m._normalized_axes = functools.partial(_fixed_axes, m, mode.rope_tokens)
+        positions = [m for m in model.backbone.modules() if isinstance(m, rope._BaseRopePositionEmbedding)]
+        if not positions or not hasattr(positions[0], "_normalized_axes"):
+            raise RuntimeError("found no position code to keep to scale: use the villa commit in the README")
+        for m in positions:
+            m._normalized_axes = functools.partial(_fixed_axes, m, mode.rope_tokens)
     return model
 
 

@@ -2,12 +2,15 @@
 
 uv run --project "$VILLA_DIR/vesuvius" --extra models python tests/test_fast.py
 """
+import contextlib
 import functools
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -119,9 +122,14 @@ class Grid(unittest.TestCase):
     def test_reserved_region_is_refused(self):
         entry = json.loads((tool.HERE / "reserved_bounds.json").read_text())["volumes"][0]
         limit = entry["z_reserved_start"]
-        tool.refuse_reserved(entry["volume"], [(limit - 256, 0, 0)])
-        with self.assertRaises(SystemExit):
-            tool.refuse_reserved(entry["volume"], [(limit - 255, 0, 0)])
+        whole = entry["shape_zyx"]
+        half = [(v + 1) // 2 for v in whole]
+        cases = ((entry["volume"], whole, limit), ("a renamed copy", whole, limit), ("scan.zarr/1", half, limit // 2))
+        for name, shape, end in cases + ((entry["volume"], (4096, 512, 512), limit),):
+            tool.refuse_reserved(name, shape, [(end - 256, 0, 0)])
+            with self.assertRaises(SystemExit, msg=(name, shape)):
+                tool.refuse_reserved(name, shape, [(end - 254, 0, 0)])
+        tool.refuse_reserved("another scan", (30000, 512, 512), [(29000, 0, 0)])
 
 
 class RunGrid(unittest.TestCase):
@@ -129,6 +137,9 @@ class RunGrid(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        flush = mock.patch.object(tool, "flush_disk", lambda: None)  # slow on a busy disk, and no test can see it
+        flush.start()
+        self.addCleanup(flush.stop)
         self.origins = tool.grid(SHAPE, (0, 600))  # the last layer is not on the 128 grid
         whole = self.root / "whole"
         (whole / "cubes").mkdir(parents=True)
@@ -176,10 +187,189 @@ class RunGrid(unittest.TestCase):
                 self.assertTrue(files(out / "ink.zarr") == self.expected)
                 self.assertEqual(calls + again, self.origins)  # nothing computed twice, nothing skipped
 
+    def test_continues_after_a_crash_at_any_file_step(self):
+        """Fail at the n-th rename or delete, for every n. Work that reached the disk must not be lost."""
+        shape = (512, 256, 256)
+        origins = tool.grid(shape, (0, 512))
+        run = functools.partial(tool.run_grid, origins=origins, shape=shape, voxel_um=8.64)
+        whole = self.root / "small"
+        (whole / "cubes").mkdir(parents=True)
+        run(whole, compute=fake_cube)
+        expected, step, crashed = files(whole / "ink.zarr"), 0, True
+        while crashed:
+            out, calls, crashed = self.root / f"step{step}", [], None
+            (out / "cubes").mkdir(parents=True)
+            real = dict(replace=tool.os.replace, unlink=Path.unlink)
+            count = iter(range(10**6))
+
+            def fail_or(action, target, *args, **kwargs):
+                nonlocal crashed
+                if next(count) == step:
+                    crashed = Path(args[0] if args else target).name
+                    raise KeyboardInterrupt
+                return real[action](target, *args, **kwargs)
+
+            with (
+                mock.patch.object(tool.os, "replace", lambda a, b: fail_or("replace", a, b)),
+                mock.patch.object(Path, "unlink", lambda p, missing_ok=False: fail_or("unlink", p)),
+                contextlib.suppress(KeyboardInterrupt),
+            ):
+                run(out, compute=lambda o: calls.append(o) or fake_cube(o))
+            run(out, compute=lambda o: calls.append(o) or fake_cube(o))
+            with self.subTest(step=step, crashed_at=crashed):
+                self.assertTrue(files(out / "ink.zarr") == expected)
+                lost = len(calls) - len(origins)  # only a cube whose own file was being saved may be computed again
+                self.assertLessEqual(lost, int(bool(crashed) and crashed.startswith("cube_")))
+            step += 1
+        self.assertGreater(step, 20)
+
+    def test_starts_over_if_the_output_is_gone(self):
+        out = self.run_grid("a", fake_cube)
+        tool.shutil.rmtree(out / "ink.zarr")
+        self.assertTrue(files(self.run_grid("a", fake_cube) / "ink.zarr") == self.expected)
+
     def test_a_finished_run_does_nothing(self):
         self.run_grid("a", fake_cube)
         out = self.run_grid("a", lambda o: self.fail("computed again"))
         self.assertTrue(files(out / "ink.zarr") == self.expected)
+
+
+class Tune(unittest.TestCase):
+    """fast.tune() on small pieces of villa's model. A renamed class or method in villa must not pass unnoticed."""
+
+    def setUp(self):
+        from dinovol_2.model import patch_encode_decode as layers
+        from dinovol_2.model import rope
+
+        self.model = torch.nn.Module()
+        self.model.backbone = torch.nn.Module()
+        self.model.backbone.down_projection = layers.ConvDropoutNormReLU(
+            torch.nn.Conv3d, 1, 4, 3, 1, norm_op=layers.LayerNormNd, nonlin=torch.nn.ReLU
+        )
+        self.model.backbone.rope = rope.RopePositionEmbedding(12, ndim=3)
+        self.model.decoder = torch.nn.Conv3d(4, 4, 3)
+
+    def state(self):
+        embed, rope = self.model.backbone.down_projection, self.model.backbone.rope
+        channels_last = self.model.decoder.weight.is_contiguous(memory_format=torch.channels_last_3d)
+        return embed.norm.backend, embed.fuse_norm_relu, channels_last, rope._normalized_axes((18, 18, 18))[0]
+
+    def test_exact_changes_nothing(self):
+        before = self.state()
+        fast.tune(self.model, fast.MODES["exact"])
+        self.assertEqual(self.state()[:3], ("torch", False, False))
+        self.assertTrue(torch.equal(self.state()[3], before[3]))
+
+    def test_fast_switches_the_kernels_on(self):
+        before = self.state()
+        fast.tune(self.model, fast.MODES["fast"])
+        self.assertEqual(self.state()[:3], ("triton", True, True))
+        self.assertTrue(torch.equal(self.state()[3], before[3]))
+
+    def test_fastest_keeps_the_spacing_of_the_training_window(self):
+        rope = self.model.backbone.rope
+        trained = rope._normalized_axes((16, 16, 16))[0]
+        fast.tune(self.model, fast.MODES["fastest"])
+        self.assertEqual(self.state()[:3], ("triton", True, True))
+        torch.testing.assert_close(rope._normalized_axes((16, 16, 16))[0], trained)
+        wide = rope._normalized_axes((18, 18, 18))[0]
+        torch.testing.assert_close(wide[1:-1], trained)  # the same positions, plus one token on each side
+
+
+class CommandLine(unittest.TestCase):
+    """main() with made-up models and scans."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ("reader", "surface", "backbone"):
+            (self.root / name).write_text(name)
+        self.levels = {"0": np.full((1024, 512, 512), 9, np.uint8), "1": np.full((512, 256, 256), 9, np.uint8)}
+        self.centres = {}
+
+    def umbilicus(self, **data):
+        path = self.root / f"umbilicus{len(list(self.root.glob('umb*')))}.json"
+        path.write_text(json.dumps(data))
+        return str(path)
+
+    def main(self, *args, out="out"):
+        """Run the command line. Returns what it printed."""
+        weights = [w for name in ("reader", "surface", "backbone") for w in (f"--{name}", str(self.root / name))]
+        argv = ["tool", "--volume", "scan.zarr", "--device", "cpu", "--out", str(self.root / out), *weights, *args]
+
+        def process_cube(surface_model, reader, raw, origin, centre, mode=None):
+            self.centres[origin] = np.broadcast_to(centre, (256, 2))
+            return fake_cube(origin)
+
+        printed = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(tool, "load_surface_model", lambda *a: None),
+            mock.patch.object(tool, "load_reader", lambda *a: None),
+            mock.patch.object(tool, "process_cube", process_cube),
+            mock.patch("vesuvius.ink_detection.volume_io.open_volume", lambda path, level: self.levels[str(level)]),
+            contextlib.redirect_stdout(printed),
+            contextlib.redirect_stderr(printed),
+        ):
+            tool.main()
+        return printed.getvalue()
+
+    def refused(self, reason, *args, **options):
+        with self.assertRaises(SystemExit) as stop:
+            self.main(*args, **options)
+        if reason:
+            self.assertIn(reason, str(stop.exception))
+
+    def test_z_range(self):
+        centre = self.umbilicus(centre_yx=[100, 200])
+        printed = self.main("--level", "1", "--z-range", "0", "512", "--umbilicus", centre)
+        self.assertIn("3 cubes done", printed)
+        self.assertNotIn("warning", printed)
+        self.assertTrue(files(self.root / "out/ink.zarr"))
+        self.assertEqual(self.centres[128, 0, 0][0].tolist(), [100, 200])
+
+    def test_control_points_are_level_0_voxels(self):
+        points = [dict(z=0, y=0, x=400), dict(z=1024, y=1024, x=400)]
+        self.main("--level", "1", "--z-range", "0", "512", "--umbilicus", self.umbilicus(control_points=points))
+        self.assertEqual(self.centres[128, 0, 0][0].tolist(), [128, 200])
+        far = self.umbilicus(centre_yx=[9000, 9000])
+        self.assertIn("outside the scan", self.main("--origin", "0", "0", "0", "--umbilicus", far, out="far"))
+
+    def test_z_range_needs_a_centre_from_elsewhere(self):
+        self.refused("", "--z-range", "0", "512")
+        estimated = self.umbilicus(centre_yx=[1, 2], method="least squares", origins=[[0, 0, 0], [128, 0, 0]])
+        self.refused("estimated from several cubes", "--z-range", "0", "512", "--umbilicus", estimated)
+        self.main("--origin", "0", "0", "0", "--umbilicus", estimated)  # fine for a hand-made list of cubes
+
+    def test_reserved_region_is_refused(self):
+        entry = json.loads((tool.HERE / "reserved_bounds.json").read_text())["volumes"][0]
+        shape, centre = entry["shape_zyx"], self.umbilicus(centre_yx=[1, 2])
+        zeros = np.uint8(0)
+        self.levels = {"0": np.broadcast_to(zeros, shape), "1": np.broadcast_to(zeros, [v // 2 for v in shape])}
+        box = ("--box", "0", "256", "0", "256", "--umbilicus", centre)
+        for level, top in (("0", shape[0]), ("1", shape[0] // 2)):
+            self.refused("reserved", "--level", level, "--z-range", str(top - 256), str(top), *box, out="r" + level)
+        self.main("--z-range", "0", "256", *box)
+
+    def test_missing_data_is_reported(self):
+        self.levels["0"][:128, :128, :128] = 0
+        self.levels["0"][512:, 256:, 256:] = 0
+        printed = self.main("--z-range", "0", "1024", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
+        self.assertIn("3 empty", printed)
+        self.assertRegex(printed, r"[1-9]\d* cubes were partly all zero")
+
+    def test_other_settings_need_another_folder(self):
+        one, two = self.umbilicus(centre_yx=[1, 2]), self.umbilicus(centre_yx=[1, 3])
+        cube = ("--origin", "0", "0", "0", "--umbilicus")
+        self.main(*cube, one)
+        self.main(*cube, one, "--origin", "128", "0", "0")  # more cubes are fine
+        self.refused("centre", *cube, two)
+        self.refused("speed", *cube, one, "--speed", "original")
+        (self.root / "reader").write_text("another reader")
+        self.refused("weights", *cube, one)
+        (self.root / "out/settings.json").unlink()
+        self.refused("no settings.json", *cube, one)
 
 
 class Files(unittest.TestCase):
@@ -201,19 +391,6 @@ class Files(unittest.TestCase):
         np.testing.assert_allclose(centre[100][[0, 100, 200]], [[20, 20], [40, 30], [60, 20]])
         with self.assertRaises(SystemExit):
             self.umbilicus({"control_points": points}, 0, 256)
-
-    def test_settings_do_not_mix(self):
-        cubes = self.root / "cubes"
-        cubes.mkdir()
-        tool.check_settings(self.root, dict(speed="fast", box=None))
-        tool.check_settings(self.root, dict(speed="fast", box=None))
-        with self.assertRaises(SystemExit):
-            tool.check_settings(self.root, dict(speed="exact", box=None))
-        (self.root / "settings.json").unlink()
-        tool.save_atomic(tool.cube_path(cubes, (0, 0, 0)), dict(sheets=np.array(0)))
-        with self.assertRaises(SystemExit):
-            tool.check_settings(self.root, dict(speed="fast", box=None))
-        tool.check_settings(self.root, dict(speed="original", box=None))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Compare runs of the two benchmark strips made with different --speed settings. The first run is the reference.
+
+    python benchmark/compare_modes.py --data data/ --run original=runs/original --run fastest=runs/fastest \
+        --out runs/modes.json --figure runs/modes.png
+
+Each run folder holds PHerc1447/ and PHerc0841/ as written by incrop_3d_ink.py. Scoring is benchmark.py's: the same
+surface points, labels, blending and block bootstrap, with paired differences between runs. It uses no GPU.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import benchmark  # sets thread limits first
+import numpy as np
+
+tool = benchmark.tool
+
+
+def cube_differences(strip, folder, reference):
+    """How much the stored cubes of one run differ from the reference, before any blending or scoring."""
+    same_file = same_sheets = both = either = 0
+    total = np.zeros(5)  # sums over shared voxels: x, y, xx, yy, xy
+    change = np.zeros(1001, np.int64)  # histogram of |difference| in steps of 0.001
+    for origin in strip.cubes:
+        paths = [tool.cube_path(f, origin) for f in (folder, reference)]
+        with np.load(paths[0]) as a, np.load(paths[1]) as b:
+            same_sheets += int(a["sheets"]) == int(b["sheets"])
+        loaded = [tool.load_cube(p) or (np.zeros((tool.SIDE,) * 3, bool), None) for p in paths]
+        (mask_a, a), (mask_b, b) = loaded
+        shared = mask_a & mask_b
+        n = int(shared.sum())
+        both, either = both + n, either + int((mask_a | mask_b).sum())
+        if n:
+            x, y = a[shared].astype(np.float64), b[shared].astype(np.float64)
+            total += [x.sum(), y.sum(), x @ x, y @ y, x @ y]
+            change += np.bincount((np.abs(x - y) * 1000).astype(int), minlength=1001)
+            same_file += (mask_a == mask_b).all() and (x == y).all()
+        else:
+            same_file += not (mask_a.any() or mask_b.any())
+    sx, sy, xx, yy, xy = total
+    r = (both * xy - sx * sy) / np.sqrt((both * xx - sx**2) * (both * yy - sy**2))
+    share = np.cumsum(change) / change.sum()
+    return dict(
+        cubes=len(strip.cubes),
+        identical_cubes=int(same_file),
+        same_sheet_count=int(same_sheets),
+        voxels_in_both=round(both / either, 4),
+        correlation=round(float(r), 4),
+        median_change=float(np.searchsorted(share, 0.5) / 1000),
+        change_95th_percentile=float(np.searchsorted(share, 0.95) / 1000),
+    )
+
+
+def draw(maps, scores, strips, out):
+    """One column per strip: the human label, then the ink map of every run with one contrast rule."""
+    import figure
+    import matplotlib.pyplot as plt
+
+    names = list(next(iter(maps.values()))["runs"])
+    fig, axes = plt.subplots(
+        len(names) + 1, 2, figsize=(15, 2.25 * (len(names) + 1)), width_ratios=[2499 / 605, 1600 / 522], squeeze=False
+    )
+    cmap = plt.get_cmap("gray").copy()
+    cmap.set_bad("#33415c")
+    for column, (scroll, (x0, x1)) in enumerate(figure.CROPS.items()):
+        saved, crop = maps[scroll], slice(x0, x1)
+        ink, area, ok = (saved[k][:, crop] for k in ("ink", "area", "ok"))
+        figure.draw_label(axes[0, column], ink, area, ok, strips[scroll]["voxel_um"], cmap)
+        axes[0, column].set_title(f"{scroll}: human ink label", loc="left", fontsize=11)
+        for row, name in enumerate(names, 1):
+            figure.draw_map(axes[row, column], saved["runs"][name], crop, ink, area, cmap)
+            result = scores[scroll][name]
+            title = f"{name}: AUC {result['auc']:.3f} [{result['ci95'][0]:.2f}, {result['ci95'][1]:.2f}]"
+            axes[row, column].set_title(title, loc="left", fontsize=11)
+    for ax in axes.flat:
+        ax.set(xticks=[], yticks=[])
+    fig.tight_layout()
+    fig.savefig(out, dpi=80, pil_kwargs=dict(optimize=True))
+    print("wrote", out, out.stat().st_size, "bytes")
+
+
+def main():
+    """Score every run on both strips and print one line per run."""
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--data", type=Path, required=True, help="folder filled by fetch_data.py")
+    p.add_argument("--run", action="append", required=True, metavar="NAME=FOLDER", help="first one is the reference")
+    p.add_argument("--strip", action="append", choices=("PHerc1447", "PHerc0841"), help="default: both")
+    p.add_argument("--out", type=Path, required=True, help="JSON with all numbers")
+    p.add_argument("--figure", type=Path, help="PNG with the ink maps side by side (needs both strips)")
+    args = p.parse_args()
+    runs = {name: Path(folder) for name, folder in (r.split("=", 1) for r in args.run)}
+    reference = next(iter(runs))
+    strips = json.loads((benchmark.HERE / "strips.json").read_text())
+    scores, maps = {}, {}
+    for scroll in args.strip or strips:
+        strip = benchmark.Strip(args.data, runs[reference], scroll, strips[scroll])
+        images = {}
+        for name, folder in runs.items():
+            images[name] = np.full(strip.ok.shape, np.nan, np.float32)
+            images[name][strip.ok] = strip.read_saved(folder / scroll / "cubes")
+        ink, area = strip.full["ink"][strip.cut], strip.full["area"][strip.cut] & strip.ok
+        maps[scroll] = dict(ink=ink, area=area, ok=strip.ok, runs=images)
+        scores[scroll] = {}
+        result = benchmark.score(images, ink, area, ours=reference)  # one bootstrap, so the runs are paired
+        for name, folder in runs.items():
+            entry = dict(result[name], coverage=round(float((images[name][strip.ok] > 0).mean()), 4))
+            if name != reference:
+                loss = result["mesh_free_minus"][name]  # reference minus this run
+                low, high = loss["ci95"]
+                entry["auc_minus_reference"] = dict(delta=-loss["delta"], ci95=[-high, -low])
+                entry["cubes"] = cube_differences(strip, folder / scroll / "cubes", runs[reference] / scroll / "cubes")
+            scores[scroll][name] = entry
+            print(scroll, name, json.dumps(entry), flush=True)
+    args.out.write_text(json.dumps(dict(reference=reference, strips=scores), indent=1) + "\n")
+    print("wrote", args.out)
+    if args.figure:
+        draw(maps, scores, strips, args.figure)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,15 @@
-# incrop-3d-ink: 3D ink from small CT crops, without a mesh
+# incrop-3d-ink-fast: 3D ink from small CT crops, without a mesh, faster
+
+This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
+
+- **`--speed`**: the same models run up to @@FASTEST@@ times faster on the same GPU. The default gives the original output, byte for byte.
+- **`--z-range`**: one command covers part of a scan and writes one OME-Zarr. It resumes after a crash and keeps few files on disk.
+
+@@TABLE@@
+
+Everything below is the original README, updated where this fork differs.
+
+---
 
 Finds ink in 8-9.4 um scans of Herculaneum scrolls using nothing but a 256^3 crop of raw CT (2.2-2.4 mm). It predicts the papyrus surface inside the crop, separates the sheets, flattens each one, reads it with an existing 2D ink model, and writes the ink back in 3D.
 
@@ -26,7 +37,7 @@ stos was trained on 2.4 um scans, so 8-9 um input is outside its intended range.
 - **It does not produce readable text on its own yet.** In AI-assisted readings made before viewing the label shapes, with letter positions already known, one letter was read with confidence on PHerc1447 (of about five) and two on PHerc0841 (of three labelled). They were never next to each other.
 - **It does not always match a published mesh.** Outside the surface model's training regions, PHerc0841 scores 0.038 lower than the mesh [0.005 to 0.086 lower].
 - **Sheets are missed in damaged papyrus.** Coverage is 97% on PHerc1447 but 85% on PHerc0841.
-- **It is slow:** about 10.9 s per cube on a laptop RTX 5070 Ti. Too slow for whole scrolls.
+- **It is still slow for whole scrolls.** The original takes about 10.9 s per cube on a laptop RTX 5070 Ti. See [Speed modes](#speed-modes) for this fork on an RTX 3070.
 - **The evidence is small:** two strips on two scrolls, with eight labelled letters or so. The 2D reader sets the ceiling.
 - The published mesh was used to choose which cubes to run and to score them, never inside the tool.
 
@@ -39,8 +50,8 @@ Needs an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github
 ```bash
 git clone https://github.com/ScrollPrize/villa
 git -C villa checkout f182f60
-git clone https://github.com/Grudgeboy/incrop-3d-ink
-cd incrop-3d-ink
+git clone https://github.com/altock/incrop-3d-ink-fast
+cd incrop-3d-ink-fast
 export VILLA_DIR="$PWD/../villa"
 ```
 
@@ -72,10 +83,43 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `out/umbilicus.json` | Estimated scroll centre and its quality checks |
 | `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most one cube |
 
+- **A z-range:** see [Cover a z-range](#cover-a-z-range).
 - **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`.
 - **Overlap:** space the cubes 128 voxels apart for smooth blending.
-- **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`.
+- **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`. It knows a scan by its id or its shape, at any `--level`.
 - **Missing data:** it warns when part of a cube is all zeros.
+
+## Speed modes
+
+| `--speed` | What changes | Output |
+|---|---|---|
+| `original` | Nothing: the original code path, with its pauses | The reference. Values vary by about 0.0000003 between runs |
+| `exact` (default) | No trips through the CPU, no fixed pauses, a fixed summing order | Byte for byte what `original` gives with a fixed summing order |
+| `fast` | Also villa's fused normalisation kernels, which villa ships but leaves off | Same 27 windows, slightly different rounding. A few sheets change |
+| `fastest` | Also 8 windows of 144 voxels instead of 27 of 128 | Different sheets in many cubes. Same accuracy within the error of this benchmark |
+
+@@MODES@@
+
+- **Why the windows can grow:** the surface model scales its position code to the window size. `fastest` keeps the spacing the model was trained with, so a larger window looks like more of the same papyrus and not like a zoomed-out view.
+- **Pauses:** the original sleeps 40 ms after every third window and 250 ms after every cube to protect the display driver of a shared GPU. Part of the gain of `exact` is leaving these out. If your display stutters, use `--speed original`.
+- `fast` and `fastest` need CUDA, and villa's fused kernels need an RTX 30 card or later. On older cards the tool warns and uses plain kernels. `original` and `exact` also run on the CPU.
+- One output folder holds one mode. The tool refuses to mix them.
+
+To compare the modes on the two benchmark strips yourself, see [Reproduce](#reproduce).
+
+## Cover a z-range
+
+```bash
+uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
+    --volume /path/to/scan.zarr --voxel-um 9.366 --umbilicus umbilicus.json \
+    --z-range 13568 14080 --speed fastest --out out/
+```
+
+- Cubes are spaced 128 voxels apart, and the last one ends exactly at the end of the range. Add `--box Y0 Y1 X0 X1` to cover only part of each slice.
+- Cubes that are all zeros are skipped. For cubes that are partly zero, it reports how many there were at the end: masked papyrus, or chunks missing on disk.
+- `out/ink.zarr` grows while the run goes on. Cube files (about 25 MB each) are deleted once no later cube needs them, so the disk holds two or three layers of cubes. The tool prints the expected peak at the start. `--keep-cubes` keeps them all.
+- To continue after a crash, run the same command again.
+- **`--umbilicus` is required.** Every cube is read on its own, so a centre that this tool estimated from several cubes is refused. The file is either `{"centre_yx": [y, x]}`, in voxels of the level being read, or villa's format, `{"control_points": [{"z": 0, "y": 3500, "x": 3500}, ...]}`, in level-0 voxels and interpolated between points.
 
 ## Running without a GPU
 
@@ -104,7 +148,7 @@ Install tip: install the CPU builds of torch and torchvision together, for examp
 4. **Read:** 17 layers around each sheet go to [reader-v3](https://github.com/DomRusso2/reader-v3). Layers outside the cube are zero.
 5. **Write back:** ink goes onto a thin slab on the recto side, so it does not bleed onto the next sheet.
 
-All settings were fixed before any score was seen. Windows run one at a time: batching was about 13% faster but changed some ink values by up to 0.76.
+The original settings were fixed before any score was seen. Windows run one at a time: batching was about 13% faster but changed some ink values by up to 0.76.
 
 ## Reproduce
 
@@ -119,10 +163,18 @@ $RUN benchmark/benchmark.py --data data/ --runs runs/ --villa "$VILLA_DIR"
 $RUN benchmark/figure.py --runs runs/
 ```
 
-The two runs take about 70 minutes on a laptop RTX 5070 Ti.
+These commands now use `--speed exact`. To compare modes, run the two strips once per mode into `runs/<mode>/`, then:
+
+```bash
+$RUN benchmark/compare_modes.py --data data/ --out modes.json --figure modes.png \
+    --run original=runs/original --run fast=runs/fast --run fastest=runs/fastest
+$RUN tests/test_fast.py     # no GPU, weights or data needed; about 1.5 minutes
+```
+
+With `--speed original`, the two runs take about 70 minutes on a laptop RTX 5070 Ti.
 
 The PHerc1447 result was made with this tool. The PHerc0841 cubes came from the research version of the same code; three of them were recomputed with this script and agree to within 0.0000002.
 
 ## Credits and licence
 
-This code is MIT (see [LICENSE](LICENSE)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in the summary figure, which is therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.
+This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader` (both MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in the summary figure, which is therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.

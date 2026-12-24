@@ -18,8 +18,11 @@ for _name in ("OMP_NUM_THREADS", "NUMBA_NUM_THREADS"):
 
 import argparse
 import gc
+import hashlib
 import heapq
+import itertools
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -510,13 +513,24 @@ def grid(shape, z_range, box=None):
     return [(z, y, x) for z in axes[0] for y in axes[1] for x in axes[2]]
 
 
+def flush_disk():
+    """Wait until everything written so far is on the disk, where the system can do that."""
+    getattr(os, "sync", lambda: None)()
+
+
 def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
     """Compute the cubes one z-layer at a time and blend every chunk as soon as no later cube touches it.
 
-    Cube files are deleted once all their chunks are written, so the disk holds a few layers at most. A rerun
-    continues where the last one stopped: progress.json is written after the chunks and before the deletions.
+    Cube files are deleted once all their chunks are written, so the disk holds two or three layers of them. A rerun
+    continues where the last one stopped: progress.json is written after the chunks and before the deletions, and
+    each step reaches the disk before the next one starts.
     """
     cubes, zarr, state = out / "cubes", out / "ink.zarr", out / "progress.json"
+    done = json.loads(state.read_text())["layers_done"] if state.is_file() else 0
+    if done and not (zarr / "0/.zarray").is_file():
+        print(f"{zarr} is gone, so all {done} finished layers are made again", flush=True)
+        state.unlink()
+        done = 0
     start_zarr(zarr, shape, voxel_um)
     layers = sorted({o[0] for o in origins})
     by_layer = {z: [o for o in origins if o[0] == z] for z in layers}
@@ -526,16 +540,27 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
     for chunk, near in users.items():
         for origin in near:
             last_chunk[origin] = max(last_chunk.get(origin, 0), last_layer[chunk])
-    done = json.loads(state.read_text())["layers_done"] if state.is_file() else 0
+    change, index = [0] * (len(layers) + 1), {z: i for i, z in enumerate(layers)}
+    for origin, last in last_chunk.items():
+        change[index[origin[0]]] += 1
+        change[index[last] + 1] -= 1
+    most = len(origins) if keep_cubes else max(itertools.accumulate(change))
+    print(
+        f"{len(origins)} cubes in {len(layers)} layers. At most {most} cube files at a time: up to {most * 0.025:.1f} "
+        f"GB, {shutil.disk_usage(out).free / 1e9:.0f} GB free",
+        flush=True,
+    )
     for i, z in enumerate(layers):
         if i >= done:
             for origin in by_layer[z]:
                 if not is_complete(cube_path(cubes, origin)):
                     save_atomic(cube_path(cubes, origin), compute(origin))
             write_chunks(zarr, cubes, {c: near for c, near in users.items() if last_layer[c] == z})
+            flush_disk()
             tmp = state.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(layers_done=i + 1, layers=len(layers), z=z)))
             os.replace(tmp, state)
+            flush_disk()
             print(f"layer {i + 1}/{len(layers)} (z {z}) written", flush=True)
         if not keep_cubes:
             for origin in (o for o, last in last_chunk.items() if last == z):
@@ -564,12 +589,24 @@ def wait_until_cool(limit=86):
     return status
 
 
-def refuse_reserved(volume, origins):
-    """The 3D Ink Detection Prize reserves the top third of 13 scans. Do not read them while developing."""
+def pyramid_step(shape, full):
+    """Size of a voxel in level-0 voxels if `shape` is a level of a scan whose level 0 has the shape `full`, or None."""
+    for step in (1, 2, 4, 8, 16, 32, 64):
+        if all(abs(whole / step - size) <= 1 for whole, size in zip(full, shape)):
+            return step
+    return None
+
+
+def refuse_reserved(volume, shape, origins):
+    """The 3D Ink Detection Prize reserves the top third of 13 scans. Do not read them while developing.
+
+    A scan is recognised by its id in `volume`, or by the `shape` being read, which may be any level of its pyramid.
+    """
     for entry in json.loads((HERE / "reserved_bounds.json").read_text())["volumes"]:
-        if entry["volume"] not in str(volume):
+        scale = pyramid_step(shape, entry["shape_zyx"])
+        if scale is None and entry["volume"] not in str(volume):
             continue
-        top, limit = max(o[0] for o in origins) + SIDE, entry["z_reserved_start"]
+        top, limit = (max(o[0] for o in origins) + SIDE) * (scale or 1), entry["z_reserved_start"]
         if top > limit:
             raise SystemExit(
                 f"{entry['scroll']}: z up to {top} enters the reserved region (z >= {limit}). "
@@ -577,29 +614,38 @@ def refuse_reserved(volume, origins):
             )
 
 
+def empty_octants(raw):
+    """How many of a cube's 8 octants are all zero."""
+    return 8 - int(raw.reshape(2, 128, 2, 128, 2, 128).any((1, 3, 5)).sum())
+
+
 def read_cube(volume, origin, warn=True):
     """Raw uint8 CT of one cube. Warns if an octant is empty: masked papyrus, or chunks missing on disk."""
     raw = np.asarray(volume[tuple(slice(a, a + SIDE) for a in origin)])
-    if not warn:
-        return raw
-    octants = [tuple(slice(128 * a, 128 * a + 128) for a in corner) for corner in np.ndindex(2, 2, 2)]
-    empty = sum(not raw[octant].any() for octant in octants)
+    empty = empty_octants(raw) if warn else 0
     if empty:
         print(f"warning: cube {origin}: {empty} of 8 octants are all zero (masked, or missing chunks)", flush=True)
     return raw
 
 
-def read_umbilicus(path, origins):
-    """{z: scroll centre} for the cubes' z positions, from a JSON file in level-0 voxels.
+def read_umbilicus(path, origins, scale=1, one_cube=False):
+    """{z: scroll centre} for the cubes' z positions, from a JSON file.
 
-    {"centre_yx": [y, x]} gives one centre. {"control_points": [{"z":, "y":, "x":}, ...]}, the format villa uses, is
-    interpolated for every slice of a cube. A cube beyond the first or last point is refused, not extrapolated.
+    {"centre_yx": [y, x]} is one centre in voxels of the level being read, as this tool writes it.
+    {"control_points": [{"z":, "y":, "x":}, ...]} is villa's format, in level-0 voxels, where `scale` of them make one
+    voxel of the level being read. It is interpolated for every slice of a cube. A cube beyond the first or last point
+    is refused, not extrapolated. With `one_cube`, a centre that this tool estimated from several cubes is refused.
     """
     data = json.loads(Path(path).read_text())
+    if one_cube and ("origins" in data or "method" in data):
+        raise SystemExit(
+            f"{path} was estimated from several cubes. With --z-range every cube is read on its own, as the 3D Ink "
+            "prize asks, so give a scroll centre found in another way."
+        )
     layers = sorted({o[0] for o in origins})
     if "centre_yx" in data:
         return {z: data["centre_yx"] for z in layers}
-    points = np.array(sorted((p["z"], p["y"], p["x"]) for p in data["control_points"]), np.float64)
+    points = np.array(sorted((p["z"], p["y"], p["x"]) for p in data["control_points"]), np.float64) / scale
     if layers[0] < points[0, 0] or layers[-1] + SIDE - 1 > points[-1, 0]:
         raise SystemExit(f"{path} covers z {points[0, 0]:.0f} to {points[-1, 0]:.0f}, not all of the cubes")
     slices = {z: np.arange(z, z + SIDE) for z in layers}
@@ -621,18 +667,23 @@ def find_centre(args, surface_model, volume, origins):
     return centre["centre_yx"]
 
 
+def sha256(path):
+    """Checksum of a file."""
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 def check_settings(out, settings):
     """Refuse to mix cubes made with different settings in one output folder."""
     path = out / "settings.json"
+    settings = json.loads(json.dumps(settings))
     if path.is_file():
         before = json.loads(path.read_text())
+        changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
+        if changed:
+            raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
     elif any((out / "cubes").glob("cube_*.npz")):
-        before = dict(settings, speed="original")  # a folder from before this file existed
-    else:
-        before = settings
-    changed = [k for k in settings if before.get(k) != settings[k]]
-    if changed:
-        raise SystemExit(f"{out} holds a run with another {', '.join(changed)}. Use a new --out folder.")
+        raise SystemExit(f"{out} holds cubes but no settings.json, Use a new --out folder.")
     path.write_text(json.dumps(settings, indent=1))
 
 
@@ -665,8 +716,8 @@ def parse_args():
     p.add_argument(
         "--umbilicus",
         type=Path,
-        help='JSON {"centre_yx": [y, x]} or {"control_points": [{"z", "y", "x"}, ...]}; needed with --z-range, '
-        "otherwise estimated from the cubes",
+        help='JSON {"centre_yx": [y, x]} in voxels of --level, or villa\'s {"control_points": [{"z", "y", "x"}, ...]} '
+        "in level-0 voxels; needed with --z-range, otherwise estimated from the cubes",
     )
     p.add_argument("--reader", type=Path, default=HERE / "weights/reader-v3.pth")
     p.add_argument("--surface", type=Path, default=HERE / "weights/atlas-mini-h.safetensors")
@@ -708,6 +759,9 @@ def main():
         _pause = 0
         if mode.fused and dev.type != "cuda":
             raise SystemExit(f"--speed {args.speed} needs a CUDA GPU. Use --speed exact.")
+        problem = mode.fused and fast.fused_kernels_missing()
+        if problem:
+            print(f"warning: villa's fused kernels cannot run: {problem}. Slower, and rounded differently", flush=True)
     if args.villa:
         sys.path.insert(0, str(args.villa / "dinovol"))
     from vesuvius.ink_detection.volume_io import open_volume
@@ -717,6 +771,8 @@ def main():
     torch.set_num_threads(int(os.environ["OMP_NUM_THREADS"]))
     volume = open_volume(args.volume, args.level)
     shape = tuple(int(v) for v in volume.shape)
+    full = shape if args.level == "0" else tuple(int(v) for v in open_volume(args.volume, "0").shape)
+    scale = round(full[0] / shape[0])  # level-0 voxels per voxel of the level being read
     if args.z_range:
         origins = grid(shape, args.z_range, args.box)
     else:
@@ -726,44 +782,52 @@ def main():
     if not origins:
         raise SystemExit("Give at least one --origin, an --origins file or a --z-range.")
     if not args.allow_reserved:
-        refuse_reserved(f"{args.volume} {args.volume_id}", origins)
+        refuse_reserved(f"{args.volume} {args.volume_id}", shape, origins)
     for origin in origins:
         if min(origin) < 0 or any(a + SIDE > size for a, size in zip(origin, shape)):
             raise SystemExit(f"cube {origin} leaves the volume {shape}")
 
     cubes = args.out / "cubes"
     cubes.mkdir(parents=True, exist_ok=True)
-    centres = read_umbilicus(args.umbilicus, origins) if args.umbilicus else None
-    check_settings(
-        args.out,
-        dict(
-            volume=str(args.volume),
-            level=args.level,
-            speed=args.speed,
-            z_range=args.z_range,
-            box=args.box,
-            umbilicus=json.loads(args.umbilicus.read_text()) if args.umbilicus else None,
-        ),
-    )
+    if args.umbilicus:
+        centres = read_umbilicus(args.umbilicus, origins, scale, one_cube=bool(args.z_range))
+        if any((np.asarray(c) < 0).any() or (np.asarray(c) >= shape[1:]).any() for c in centres.values()):
+            print(f"warning: the scroll centre in {args.umbilicus} lies outside the scan. Check its units", flush=True)
     surface_model = load_surface_model(args.surface, args.backbone)
     reader = load_reader(args.reader)
-    if centres is None:
+    if not args.umbilicus:
         centre = find_centre(args, surface_model, volume, origins)
         print("scroll centre (y, x):", [round(v, 1) for v in centre], flush=True)
         centres = {o[0]: centre for o in origins}
+    used = json.loads((args.umbilicus or args.out / "umbilicus.json").read_text())
+    check_settings(
+        args.out,
+        dict(
+            volume=args.volume,
+            level=args.level,
+            speed=args.speed,
+            device=dev.type,
+            z_range=args.z_range,
+            box=args.box,
+            centre=used.get("centre_yx") or used["control_points"],
+            weights={f: sha256(getattr(args, f)) for f in ("reader", "surface", "backbone")},
+        ),
+    )
     if mode:
         fast.tune(surface_model, mode)  # after the centre, which every mode estimates in the original way
 
     start, checked = time.time(), 0.0
-    count = dict(computed=0, empty=0)
+    count = dict(computed=0, empty=0, partly_empty=0)
 
     def compute(origin):
         """One cube, or an empty result if the crop holds no papyrus."""
         nonlocal checked
         raw = read_cube(volume, origin, warn=not args.z_range)
-        if mode and not raw.any():
+        empty = empty_octants(raw)
+        if mode and empty == 8:
             count["empty"] += 1
             return dict(sheets=np.array(0))
+        count["partly_empty"] += empty > 0
         if not mode or time.time() - checked > 20:  # nvidia-smi is slow under WSL
             status, checked = wait_until_cool(), time.time()
             if status and count["computed"] % 10 == 0:
@@ -792,6 +856,8 @@ def main():
     seconds = time.time() - start
     tally = f"{count['computed']} computed, {count['empty']} empty"
     print(f"{len(origins)} cubes done in {seconds:.0f} s ({tally})", flush=True)
+    if count["partly_empty"]:
+        print(f"{count['partly_empty']} cubes were partly all zero: masked, or missing on disk", flush=True)
     if not args.z_range:
         write_zarr(args.out / "ink.zarr", cubes, origins, shape, args.voxel_um)
     print("wrote", args.out / "ink.zarr")
