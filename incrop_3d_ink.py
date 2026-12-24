@@ -7,8 +7,9 @@ Each 256^3 cube is handled on its own:
 No mesh or segmentation is read. The only thing shared between cubes is the scroll centre (umbilicus), which is
 estimated from the predicted surface normals unless you pass --umbilicus.
 
-Example:
+Examples:
   python incrop_3d_ink.py --volume scroll.zarr --origin 13568 2432 2304 --origin 13568 2432 2432 --out out/
+  python incrop_3d_ink.py --volume scroll.zarr --z-range 13568 14080 --umbilicus umbilicus.json --out out/
 """
 import os
 
@@ -30,6 +31,8 @@ import torch
 import torch.nn.functional as F
 from scipy import ndimage as ndi
 
+import fast
+
 SIDE = 256  # cube edge in voxels: 2.21 mm at 8.64 um, 2.40 mm at 9.366 um
 PATCH = 384  # reader input size in pixels
 LAYERS = np.arange(-8, 9)  # 17 layers along the recto normal, outer to inner
@@ -40,6 +43,7 @@ SLAB = np.arange(-1, 2.01, 0.5)  # ink is written from 1 voxel outside to 2 voxe
 HERE = Path(__file__).resolve().parent
 dev = torch.device("cuda")  # set from --device in main()
 _ticks = 0
+_pause = 0.04  # seconds; main() sets it to 0 for the faster modes
 
 
 def breathe():
@@ -48,7 +52,7 @@ def breathe():
     _ticks += 1
     if dev.type == "cuda" and _ticks % 3 == 0:
         torch.cuda.synchronize()
-        time.sleep(0.04)
+        time.sleep(_pause)
 
 
 # ---------------------------------------------------------------- models
@@ -270,8 +274,9 @@ def patch_starts(length):
 
 
 @torch.inference_mode()
-def read_ink(reader, ct, points, normals, mask):
-    """Ink probability for every sheet pixel. Only voxels of this cube are read; layers outside it are zero."""
+def read_ink(reader, ct, points, normals, mask, on_gpu=False):
+    """Ink probability for every sheet pixel. Only voxels of this cube are read; layers outside it are zero.
+    With `on_gpu`, the reader's input is normalised without a trip through the CPU; the values are the same."""
     from vesuvius.ink_detection.inference.infer import logits_to_probabilities, normalize_flat_patch
 
     count, height, width = mask.shape
@@ -289,8 +294,11 @@ def read_ink(reader, ct, points, normals, mask):
                 inner = np.s_[y0 - a : y1 - a, x0 - b : x1 - b]
                 patch = torch.zeros(len(LAYERS), PATCH, PATCH, device=dev)
                 patch[(slice(None), *inner)] = stack[:, y0:y1, x0:x1]
-                x = normalize_flat_patch(patch.permute(1, 2, 0).cpu().numpy(), reader.preprocessing)
-                x = torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None, None].to(dev)
+                x = fast.normalise(patch) if on_gpu and reader.preprocessing == "tifxyz_robust" else None
+                if x is None:
+                    x = normalize_flat_patch(patch.permute(1, 2, 0).cpu().numpy(), reader.preprocessing)
+                    x = torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1).to(dev)
+                x = x[None, None]
                 with torch.autocast(dev.type, dtype=reader.amp_dtype or torch.float16, enabled=dev.type == "cuda"):
                     logits = reader.model(x)
                 prob = logits_to_probabilities(logits, image_hw=(PATCH, PATCH))[0, 0]
@@ -321,17 +329,31 @@ def splat(prob, points, normals, mask):
     return value.view(SIDE, SIDE, SIDE), weight.view(SIDE, SIDE, SIDE)
 
 
-def process_cube(surface_model, reader, raw, origin, centre):
-    """One cube -> {sheets, mask_bits, values}: ink probability on recto voxels, packed."""
+def process_cube(surface_model, reader, raw, origin, centre, mode=None):
+    """One cube -> {sheets, mask_bits, values}: ink probability on recto voxels, packed.
+
+    `centre` is the scroll centre (y, x), or one centre per slice of the cube. `mode` is an entry of fast.MODES whose
+    fast.tune() was applied to the surface model, or None for the original path.
+    """
     ct = torch.from_numpy(raw.astype(np.float32)).to(dev)
     axis = torch.arange(SIDE, device=dev).float()
+    offset = np.broadcast_to(np.asarray(centre, np.float64), (SIDE, 2)) - np.array(origin[1:], np.float64)
+    offset = torch.from_numpy(offset.astype(np.float32)).to(dev)
     to_centre = torch.zeros(3, SIDE, SIDE, SIDE, device=dev)
-    to_centre[1] = (float(centre[0]) - float(origin[1]) - axis)[None, :, None]
-    to_centre[2] = (float(centre[1]) - float(origin[2]) - axis)[None, None, :]
-    sheets = split_sheets(*predict_surface(surface_model, ct, to_centre))
+    to_centre[1] = offset[:, 0, None, None] - axis[None, :, None]
+    to_centre[2] = offset[:, 1, None, None] - axis[None, None, :]
+    if mode is None:
+        surface = predict_surface(surface_model, ct, to_centre)
+    else:
+        surface = fast.predict_surface(surface_model, ct, to_centre, mode)
+    sheets = split_sheets(*surface)
     if sheets is None:
         return dict(sheets=np.array(0))
-    return dict(sheets=np.array(len(sheets[0])), **pack(*splat(read_ink(reader, ct, *sheets), *sheets)))
+    ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None)
+    if mode is None:
+        return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
+    with fast.deterministic():
+        return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
 
 
 # ---------------------------------------------------------------- files
@@ -382,11 +404,15 @@ _ramp = (np.minimum(np.arange(SIDE) + 1, SIDE - np.arange(SIDE)).clip(max=64) / 
 BLEND = _ramp[:, None, None] * _ramp[None, :, None] * _ramp[None, None]  # weight of a voxel within its cube
 
 
-def write_zarr(folder, cube_folder, origins, shape, voxel_um):
-    """Blend the cubes into an OME-Zarr (v2, uint8) in scan coordinates. 0 = no sheet here, 1..255 = ink 0..1."""
+def zarr_codec():
+    """Compression of the output chunks."""
     from numcodecs import Blosc
 
-    codec = Blosc(cname="zstd", clevel=3, shuffle=Blosc.BITSHUFFLE)
+    return Blosc(cname="zstd", clevel=3, shuffle=Blosc.BITSHUFFLE)
+
+
+def start_zarr(folder, shape, voxel_um):
+    """Write the metadata of the output OME-Zarr (v2, uint8). 0 = no sheet here, 1..255 = ink 0..1."""
     root, level = Path(folder), Path(folder) / "0"
     level.mkdir(parents=True, exist_ok=True)
     group = {
@@ -411,18 +437,26 @@ def write_zarr(folder, cube_folder, origins, shape, voxel_um):
         "order": "C",
         "filters": None,
         "dimension_separator": "/",
-        "compressor": codec.get_config(),
+        "compressor": zarr_codec().get_config(),
     }
     (root / ".zgroup").write_text(json.dumps({"zarr_format": 2}))
     (root / ".zattrs").write_text(json.dumps(group))
     (level / ".zarray").write_text(json.dumps(array))
 
+
+def chunk_users(origins):
+    """{output chunk: cubes that overlap it, in the order given}."""
     users = {}
     for origin in origins:
         low, high = np.array(origin) // 128, -(-(np.array(origin) + SIDE) // 128)
         for c in np.ndindex(*(high - low)):
             users.setdefault(tuple(int(v) for v in low + c), []).append(origin)
-    cache = {}
+    return users
+
+
+def write_chunks(folder, cube_folder, users):
+    """Blend the cubes of each chunk in `users` and write the chunks that hold a sheet."""
+    codec, level, cache = zarr_codec(), Path(folder) / "0", {}
     for chunk, near in sorted(users.items()):
         total, weight = np.zeros((128,) * 3, np.float32), np.zeros((128,) * 3, np.float32)
         cache = {o: v for o, v in cache.items() if o[0] + SIDE > chunk[0] * 128}  # chunks come in z order
@@ -445,7 +479,67 @@ def write_zarr(folder, cube_folder, origins, shape, voxel_um):
         if out.any():
             path = level.joinpath(*map(str, chunk))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(codec.encode(out.tobytes()))
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(codec.encode(out.tobytes()))
+            os.replace(tmp, path)
+
+
+def write_zarr(folder, cube_folder, origins, shape, voxel_um):
+    """Blend the cubes into an OME-Zarr (v2, uint8) in scan coordinates."""
+    start_zarr(folder, shape, voxel_um)
+    write_chunks(folder, cube_folder, chunk_users(origins))
+
+
+# ---------------------------------------------------------------- a whole z-range
+
+
+def grid_starts(low, high):
+    """Cube corners along one axis: every 128 voxels, with a last cube that ends exactly at `high`."""
+    if high - low < SIDE:
+        raise SystemExit(f"[{low}, {high}) is shorter than one {SIDE}-voxel cube")
+    return sorted({*range(low, high - SIDE + 1, 128), high - SIDE})
+
+
+def grid(shape, z_range, box=None):
+    """Corners of the cubes that cover a z-range, in z, y, x order. `box` is (y0, y1, x0, x1); default: all of it."""
+    y0, y1, x0, x1 = box or (0, shape[1], 0, shape[2])
+    for (low, high), size, axis in zip((z_range, (y0, y1), (x0, x1)), shape, "zyx"):
+        if low < 0 or high > size:
+            raise SystemExit(f"{axis} range [{low}, {high}) leaves the volume (0 to {size})")
+    axes = [grid_starts(low, high) for low, high in (z_range, (y0, y1), (x0, x1))]
+    return [(z, y, x) for z in axes[0] for y in axes[1] for x in axes[2]]
+
+
+def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
+    """Compute the cubes one z-layer at a time and blend every chunk as soon as no later cube touches it.
+
+    Cube files are deleted once all their chunks are written, so the disk holds a few layers at most. A rerun
+    continues where the last one stopped: progress.json is written after the chunks and before the deletions.
+    """
+    cubes, zarr, state = out / "cubes", out / "ink.zarr", out / "progress.json"
+    start_zarr(zarr, shape, voxel_um)
+    layers = sorted({o[0] for o in origins})
+    by_layer = {z: [o for o in origins if o[0] == z] for z in layers}
+    users = chunk_users(origins)
+    last_layer = {chunk: max(o[0] for o in near) for chunk, near in users.items()}
+    last_chunk = {}  # cube -> layer after which no unwritten chunk needs it
+    for chunk, near in users.items():
+        for origin in near:
+            last_chunk[origin] = max(last_chunk.get(origin, 0), last_layer[chunk])
+    done = json.loads(state.read_text())["layers_done"] if state.is_file() else 0
+    for i, z in enumerate(layers):
+        if i >= done:
+            for origin in by_layer[z]:
+                if not is_complete(cube_path(cubes, origin)):
+                    save_atomic(cube_path(cubes, origin), compute(origin))
+            write_chunks(zarr, cubes, {c: near for c, near in users.items() if last_layer[c] == z})
+            tmp = state.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dict(layers_done=i + 1, layers=len(layers), z=z)))
+            os.replace(tmp, state)
+            print(f"layer {i + 1}/{len(layers)} (z {z}) written", flush=True)
+        if not keep_cubes:
+            for origin in (o for o, last in last_chunk.items() if last == z):
+                cube_path(cubes, origin).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- command line
@@ -483,9 +577,11 @@ def refuse_reserved(volume, origins):
             )
 
 
-def read_cube(volume, origin):
+def read_cube(volume, origin, warn=True):
     """Raw uint8 CT of one cube. Warns if an octant is empty: masked papyrus, or chunks missing on disk."""
     raw = np.asarray(volume[tuple(slice(a, a + SIDE) for a in origin)])
+    if not warn:
+        return raw
     octants = [tuple(slice(128 * a, 128 * a + 128) for a in corner) for corner in np.ndindex(2, 2, 2)]
     empty = sum(not raw[octant].any() for octant in octants)
     if empty:
@@ -493,10 +589,25 @@ def read_cube(volume, origin):
     return raw
 
 
+def read_umbilicus(path, origins):
+    """{z: scroll centre} for the cubes' z positions, from a JSON file in level-0 voxels.
+
+    {"centre_yx": [y, x]} gives one centre. {"control_points": [{"z":, "y":, "x":}, ...]}, the format villa uses, is
+    interpolated for every slice of a cube. A cube beyond the first or last point is refused, not extrapolated.
+    """
+    data = json.loads(Path(path).read_text())
+    layers = sorted({o[0] for o in origins})
+    if "centre_yx" in data:
+        return {z: data["centre_yx"] for z in layers}
+    points = np.array(sorted((p["z"], p["y"], p["x"]) for p in data["control_points"]), np.float64)
+    if layers[0] < points[0, 0] or layers[-1] + SIDE - 1 > points[-1, 0]:
+        raise SystemExit(f"{path} covers z {points[0, 0]:.0f} to {points[-1, 0]:.0f}, not all of the cubes")
+    slices = {z: np.arange(z, z + SIDE) for z in layers}
+    return {z: np.stack([np.interp(at, points[:, 0], points[:, i]) for i in (1, 2)], 1) for z, at in slices.items()}
+
+
 def find_centre(args, surface_model, volume, origins):
-    """Scroll centre (y, x) from --umbilicus, from an earlier run in the same folder, or estimated from the cubes."""
-    if args.umbilicus:
-        return json.loads(args.umbilicus.read_text())["centre_yx"]
+    """Scroll centre (y, x) from an earlier run in the same folder, or estimated from the cubes."""
     path, corners = args.out / "umbilicus.json", [list(o) for o in origins]
     if path.is_file():
         centre = json.loads(path.read_text())
@@ -508,6 +619,21 @@ def find_centre(args, surface_model, volume, origins):
     if centre["conditioning"] > 10 or None in centre["split_half_centres"]:
         print("warning: these cubes do not pin down the scroll centre well; consider --umbilicus", flush=True)
     return centre["centre_yx"]
+
+
+def check_settings(out, settings):
+    """Refuse to mix cubes made with different settings in one output folder."""
+    path = out / "settings.json"
+    if path.is_file():
+        before = json.loads(path.read_text())
+    elif any((out / "cubes").glob("cube_*.npz")):
+        before = dict(settings, speed="original")  # a folder from before this file existed
+    else:
+        before = settings
+    changed = [k for k in settings if before.get(k) != settings[k]]
+    if changed:
+        raise SystemExit(f"{out} holds a run with another {', '.join(changed)}. Use a new --out folder.")
+    path.write_text(json.dumps(settings, indent=1))
 
 
 def parse_args():
@@ -526,8 +652,22 @@ def parse_args():
         help="cube corner; repeat for more cubes",
     )
     p.add_argument("--origins", type=Path, help="JSON list of [z, y, x] corners")
+    p.add_argument("--z-range", type=int, nargs=2, metavar=("LOW", "HIGH"), help="cover this z-range with cubes")
+    p.add_argument("--box", type=int, nargs=4, metavar=("Y0", "Y1", "X0", "X1"), help="with --z-range: only this part")
+    p.add_argument("--keep-cubes", action="store_true", help="with --z-range: keep every cube file (about 25 MB each)")
+    p.add_argument(
+        "--speed",
+        choices=("original", *fast.MODES),
+        default="exact",
+        help="exact (default): same output as original. fast, fastest: faster still, output differs; see README",
+    )
     p.add_argument("--out", type=Path, required=True, help="output folder; finished cubes found there are skipped")
-    p.add_argument("--umbilicus", type=Path, help='JSON {"centre_yx": [y, x]}; default: estimate it from the cubes')
+    p.add_argument(
+        "--umbilicus",
+        type=Path,
+        help='JSON {"centre_yx": [y, x]} or {"control_points": [{"z", "y", "x"}, ...]}; needed with --z-range, '
+        "otherwise estimated from the cubes",
+    )
     p.add_argument("--reader", type=Path, default=HERE / "weights/reader-v3.pth")
     p.add_argument("--surface", type=Path, default=HERE / "weights/atlas-mini-h.safetensors")
     p.add_argument("--backbone", type=Path, default=HERE / "weights/dinovol_teacher_backbone.pt")
@@ -541,6 +681,12 @@ def parse_args():
     )
     p.add_argument("--allow-reserved", action="store_true", help="permit the regions reserved by the 3D Ink prize")
     args = p.parse_args()
+    if args.z_range and (args.origin or args.origins):
+        p.error("give cubes or a --z-range, not both")
+    if args.z_range and not args.umbilicus:
+        p.error("--z-range needs --umbilicus: each cube is read on its own, so no centre is estimated across cubes")
+    if (args.box or args.keep_cubes) and not args.z_range:
+        p.error("--box and --keep-cubes go with --z-range")
     missing = [str(f) for f in (args.reader, args.surface, args.backbone) if not f.is_file()]
     if missing:
         p.error("weights not found: " + ", ".join(missing) + ". Run fetch_weights.py first.")
@@ -548,8 +694,8 @@ def parse_args():
 
 
 def main():
-    """Run every requested cube, then blend them into one OME-Zarr."""
-    global dev
+    """Run every requested cube and blend them into one OME-Zarr."""
+    global dev, _pause
     args = parse_args()
     device = args.device
     if device == "auto":
@@ -557,13 +703,11 @@ def main():
     if device == "cuda" and not torch.cuda.is_available():
         raise SystemExit("--device cuda was requested, but no CUDA GPU is available. Use --device cpu.")
     dev = torch.device(device)
-    origins = [tuple(o) for o in (args.origin or [])]
-    if args.origins:
-        origins += [tuple(int(v) for v in o) for o in json.loads(args.origins.read_text())]
-    if not origins:
-        raise SystemExit("Give at least one --origin or an --origins file.")
-    if not args.allow_reserved:
-        refuse_reserved(f"{args.volume} {args.volume_id}", origins)
+    mode = fast.MODES.get(args.speed)
+    if mode:
+        _pause = 0
+        if mode.fused and dev.type != "cuda":
+            raise SystemExit(f"--speed {args.speed} needs a CUDA GPU. Use --speed exact.")
     if args.villa:
         sys.path.insert(0, str(args.villa / "dinovol"))
     from vesuvius.ink_detection.volume_io import open_volume
@@ -573,37 +717,83 @@ def main():
     torch.set_num_threads(int(os.environ["OMP_NUM_THREADS"]))
     volume = open_volume(args.volume, args.level)
     shape = tuple(int(v) for v in volume.shape)
+    if args.z_range:
+        origins = grid(shape, args.z_range, args.box)
+    else:
+        origins = [tuple(o) for o in (args.origin or [])]
+        if args.origins:
+            origins += [tuple(int(v) for v in o) for o in json.loads(args.origins.read_text())]
+    if not origins:
+        raise SystemExit("Give at least one --origin, an --origins file or a --z-range.")
+    if not args.allow_reserved:
+        refuse_reserved(f"{args.volume} {args.volume_id}", origins)
     for origin in origins:
         if min(origin) < 0 or any(a + SIDE > size for a, size in zip(origin, shape)):
             raise SystemExit(f"cube {origin} leaves the volume {shape}")
 
     cubes = args.out / "cubes"
     cubes.mkdir(parents=True, exist_ok=True)
+    centres = read_umbilicus(args.umbilicus, origins) if args.umbilicus else None
+    check_settings(
+        args.out,
+        dict(
+            volume=str(args.volume),
+            level=args.level,
+            speed=args.speed,
+            z_range=args.z_range,
+            box=args.box,
+            umbilicus=json.loads(args.umbilicus.read_text()) if args.umbilicus else None,
+        ),
+    )
     surface_model = load_surface_model(args.surface, args.backbone)
     reader = load_reader(args.reader)
-    centre = find_centre(args, surface_model, volume, origins)
-    print("scroll centre (y, x):", [round(v, 1) for v in centre], flush=True)
+    if centres is None:
+        centre = find_centre(args, surface_model, volume, origins)
+        print("scroll centre (y, x):", [round(v, 1) for v in centre], flush=True)
+        centres = {o[0]: centre for o in origins}
+    if mode:
+        fast.tune(surface_model, mode)  # after the centre, which every mode estimates in the original way
 
-    start = time.time()
-    for i, origin in enumerate(origins, 1):
-        path = cube_path(cubes, origin)
-        if is_complete(path):
-            continue
-        status = wait_until_cool()
-        if status and (i == 1 or i % 10 == 0):
-            temperature, power, memory = status
-            with open(args.out / "progress.log", "a") as log:
-                log.write(
-                    f"cube {i}/{len(origins)}, {temperature:.0f} C, {power:.0f} W, {memory:.0f} MiB, "
-                    f"{time.time() - start:.0f} s\n"
-                )
-        save_atomic(path, process_cube(surface_model, reader, read_cube(volume, origin), origin, centre))
-        gc.collect()
-        if dev.type == "cuda":
-            torch.cuda.empty_cache()
-        time.sleep(0.25)
-    print(f"{len(origins)} cubes done in {time.time() - start:.0f} s", flush=True)
-    write_zarr(args.out / "ink.zarr", cubes, origins, shape, args.voxel_um)
+    start, checked = time.time(), 0.0
+    count = dict(computed=0, empty=0)
+
+    def compute(origin):
+        """One cube, or an empty result if the crop holds no papyrus."""
+        nonlocal checked
+        raw = read_cube(volume, origin, warn=not args.z_range)
+        if mode and not raw.any():
+            count["empty"] += 1
+            return dict(sheets=np.array(0))
+        if not mode or time.time() - checked > 20:  # nvidia-smi is slow under WSL
+            status, checked = wait_until_cool(), time.time()
+            if status and count["computed"] % 10 == 0:
+                temperature, power, memory = status
+                with open(args.out / "progress.log", "a") as log:
+                    log.write(
+                        f"cube {count['computed'] + 1} of at most {len(origins)}, {temperature:.0f} C, {power:.0f} W, "
+                        f"{memory:.0f} MiB, {time.time() - start:.0f} s\n"
+                    )
+        result = process_cube(surface_model, reader, raw, origin, centres[origin[0]], mode)
+        count["computed"] += 1
+        if not mode:
+            gc.collect()
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
+            time.sleep(0.25)
+        return result
+
+    if args.z_range:
+        run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes)
+    else:
+        for origin in origins:
+            path = cube_path(cubes, origin)
+            if not is_complete(path):
+                save_atomic(path, compute(origin))
+    seconds = time.time() - start
+    tally = f"{count['computed']} computed, {count['empty']} empty"
+    print(f"{len(origins)} cubes done in {seconds:.0f} s ({tally})", flush=True)
+    if not args.z_range:
+        write_zarr(args.out / "ink.zarr", cubes, origins, shape, args.voxel_um)
     print("wrote", args.out / "ink.zarr")
 
 
