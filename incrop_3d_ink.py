@@ -597,16 +597,17 @@ def pyramid_step(shape, full):
     return None
 
 
-def refuse_reserved(volume, shape, origins):
+def refuse_reserved(volume, shape, origins, scale=1):
     """The 3D Ink Detection Prize reserves the top third of 13 scans. Do not read them while developing.
 
     A scan is recognised by its id in `volume`, or by the `shape` being read, which may be any level of its pyramid.
+    `scale` is the size of a voxel in level-0 voxels, for a scan known by its id whose shape matches no level.
     """
     for entry in json.loads((HERE / "reserved_bounds.json").read_text())["volumes"]:
-        scale = pyramid_step(shape, entry["shape_zyx"])
-        if scale is None and entry["volume"] not in str(volume):
+        step = pyramid_step(shape, entry["shape_zyx"])
+        if step is None and entry["volume"] not in str(volume):
             continue
-        top, limit = (max(o[0] for o in origins) + SIDE) * (scale or 1), entry["z_reserved_start"]
+        top, limit = (max(o[0] for o in origins) + SIDE) * (step or scale), entry["z_reserved_start"]
         if top > limit:
             raise SystemExit(
                 f"{entry['scroll']}: z up to {top} enters the reserved region (z >= {limit}). "
@@ -645,6 +646,8 @@ def read_umbilicus(path, origins, scale=1, one_cube=False):
     layers = sorted({o[0] for o in origins})
     if "centre_yx" in data:
         return {z: data["centre_yx"] for z in layers}
+    if not data.get("control_points"):
+        raise SystemExit(f'{path} has neither "centre_yx" nor "control_points": see the README for the two formats')
     points = np.array(sorted((p["z"], p["y"], p["x"]) for p in data["control_points"]), np.float64) / scale
     if layers[0] < points[0, 0] or layers[-1] + SIDE - 1 > points[-1, 0]:
         raise SystemExit(f"{path} covers z {points[0, 0]:.0f} to {points[-1, 0]:.0f}, not all of the cubes")
@@ -782,7 +785,7 @@ def main():
     if not origins:
         raise SystemExit("Give at least one --origin, an --origins file or a --z-range.")
     if not args.allow_reserved:
-        refuse_reserved(f"{args.volume} {args.volume_id}", shape, origins)
+        refuse_reserved(f"{args.volume} {args.volume_id}", shape, origins, scale)
     for origin in origins:
         if min(origin) < 0 or any(a + SIDE > size for a, size in zip(origin, shape)):
             raise SystemExit(f"cube {origin} leaves the volume {shape}")

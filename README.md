@@ -2,7 +2,7 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--speed`**: the same models run up to @@FASTEST@@ times faster on the same GPU. The default gives the original output, byte for byte.
+- **`--speed`**: the same models run up to @@FASTEST@@ times faster on the same GPU. The default finds the same sheets as the original, with ink values that differ by less than 0.0000004. The original's own values vary that much from run to run.
 - **`--z-range`**: one command covers part of a scan and writes one OME-Zarr. It resumes after a crash and keeps few files on disk.
 
 @@TABLE@@
@@ -177,4 +177,4 @@ The PHerc1447 result was made with this tool. The PHerc0841 cubes came from the 
 
 ## Credits and licence
 
-This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader` (both MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in the summary figure, which is therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.
+This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader` (both MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in `dec31_summary_figure.png` and `modes.png`, which are therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.

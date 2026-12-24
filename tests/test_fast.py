@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -70,6 +71,12 @@ class Surface(unittest.TestCase):
         for got, want in zip(fast.predict_surface(model, ct, to_centre, fast.MODES["exact"]), expected):
             self.assertTrue(torch.equal(got, want), f"largest difference {(got - want).abs().max():.2e}")
 
+    def test_no_cuda_warning_on_the_cpu(self):
+        ct = torch.rand(tool.SIDE, tool.SIDE, tool.SIDE)
+        with warnings.catch_warnings(), mock.patch("torch.cuda.is_available", return_value=False):
+            warnings.simplefilter("error")
+            fast.predict_surface(FakeSurfaceModel(), ct, torch.ones(3, *ct.shape), fast.MODES["exact"])
+
 
 class Normalise(unittest.TestCase):
     def test_same_bytes_as_villa(self):
@@ -130,6 +137,10 @@ class Grid(unittest.TestCase):
             with self.assertRaises(SystemExit, msg=(name, shape)):
                 tool.refuse_reserved(name, shape, [(end - 254, 0, 0)])
         tool.refuse_reserved("another scan", (30000, 512, 512), [(29000, 0, 0)])
+        part = (entry["volume"], (4096, 512, 512))  # known by its id only, read at half size
+        tool.refuse_reserved(*part, [(limit // 2 - 256, 0, 0)], 2)
+        with self.assertRaises(SystemExit):
+            tool.refuse_reserved(*part, [(limit // 2 - 254, 0, 0)], 2)
 
 
 class RunGrid(unittest.TestCase):
@@ -391,6 +402,9 @@ class Files(unittest.TestCase):
         np.testing.assert_allclose(centre[100][[0, 100, 200]], [[20, 20], [40, 30], [60, 20]])
         with self.assertRaises(SystemExit):
             self.umbilicus({"control_points": points}, 0, 256)
+        for wrong in ({}, {"control_points": []}, {"center": [1, 2]}):
+            with self.assertRaisesRegex(SystemExit, "neither"):
+                self.umbilicus(wrong, 0)
 
 
 if __name__ == "__main__":

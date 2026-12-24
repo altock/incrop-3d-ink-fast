@@ -123,7 +123,7 @@ def predict_surface(model, ct, to_centre, mode):
     for i, corner in enumerate(np.ndindex(*(len(starts),) * 3), 1):
         win = tuple(slice(starts[a], starts[a] + size) for a in corner)
         block = ct[win].contiguous()[None]  # the model's mean and std round differently on a strided view
-        with torch.autocast("cuda", dtype=torch.bfloat16):  # as villa's predict()
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):  # as villa's predict()
             band, normal = model(block)
         band = band[0, 0].float().sigmoid()
         normal = normal[0].float().flip(0).contiguous()  # xyz -> zyx
