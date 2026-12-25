@@ -18,7 +18,7 @@ Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times 
 
 **Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds.
 
-The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. Each AUC has a 95% interval of about ±0.03, so this benchmark does not show that any setting reads ink better than another.
+The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting reads ink better than another. See [Speed modes](#speed-modes) for the differences.
 
 Everything below is the original README, updated where this fork differs.
 
@@ -129,17 +129,21 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `fast` | Also villa's fused normalisation kernels, which villa ships but leaves off | Same 27 windows, slightly different rounding. A few sheets change |
 | `fastest` | Also 8 windows of 144 voxels instead of 27 of 128 | Different sheets in many cubes. No measurable change in accuracy on this benchmark |
 
-![Ink on the two benchmark strips in three modes](modes.png)
+![Ink on the two benchmark strips in four settings](modes.png)
 
 Against `original`, over all 367 cubes:
 
-| | `fast` | `fastest` |
-|---|---|---|
-| Change in AUC on PHerc1447 (95% interval) | -0.000 (-0.000 to 0.000) | +0.001 (-0.002 to 0.004) |
-| Change in AUC on PHerc0841 (95% interval) | -0.001 (-0.002 to -0.000) | -0.000 (-0.006 to 0.005) |
-| Cubes with a different number of sheets | 85 of 367 | 252 of 367 |
-| Correlation of the ink values, PHerc1447 / PHerc0841 | 0.998 / 0.992 | 0.977 / 0.918 |
-| Sheet voxels found by both, as a share of those found by either, PHerc1447 / PHerc0841 | 99.8% / 98.1% | 94.9% / 82.9% |
+| | `fast` | `fastest` | `fastest --readings 4` |
+|---|---|---|---|
+| Change in AUC on PHerc1447 | -0.000 (-0.000 to 0.000) | +0.001 (-0.003 to 0.004) | +0.002 (-0.008 to 0.013) |
+| The same, without the cubes that touch the surface model's training data | -0.000 (-0.001 to -0.000) | +0.000 (-0.004 to 0.004) | -0.005 (-0.020 to 0.011) |
+| Change in AUC on PHerc0841 | -0.001 (-0.002 to 0.000) | -0.000 (-0.007 to 0.006) | +0.010 (-0.003 to 0.024) |
+| The same, without the cubes that touch the surface model's training data | -0.001 (-0.003 to 0.001) | -0.001 (-0.011 to 0.009) | +0.008 (-0.011 to 0.037) |
+| Cubes with a different number of sheets | 85 of 367 | 252 of 367 | 252 of 367 |
+| Correlation of the ink values, PHerc1447 / PHerc0841 | 0.998 / 0.992 | 0.976 / 0.918 | 0.925 / 0.892 |
+| Sheet voxels found by both, as a share of those found by either, PHerc1447 / PHerc0841 | 99.8% / 98.0% | 94.9% / 82.9% | 94.9% / 82.9% |
+
+The 95% intervals in this section and in the table at the top resample blocks of 256 pixels, about the size of a letter. The [results](#results) of the original README resample 64-pixel blocks, which makes their intervals narrower. No interval accounts for the small number of letters: about eight, on two scrolls.
 
 So we measured no loss of accuracy with `fastest` on these strips, but its output is not the same. Use `exact` if you need to match earlier results.
 
@@ -148,10 +152,11 @@ So we measured no loss of accuracy with `fastest` on these strips, but its outpu
 - `fast` and `fastest` need CUDA, and villa's fused kernels need an RTX 30 card or later. On older cards the tool warns and uses plain kernels. `original` and `exact` also run on the CPU.
 - One output folder holds one mode. The tool refuses to mix them.
 
-**`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. Each of these numbers compares `--speed fastest` with four readings against one:
+**`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. What we measured with `--speed fastest`:
 
-- On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817, and 0.851 against 0.836. This is agreement with another model's map, not a test of whether people can read more.
-- On the two strips with human labels, the gain is not clear: AUC +0.001 (95% interval -0.008 to 0.012) on PHerc1447 and +0.010 (-0.003 to 0.024) on PHerc0841.
+- On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817 for one reading, and 0.851 against 0.836. This is agreement with another ink map, not a test of whether people can read more. The ink reader's training list has an item called 0343P; we could not find out whether it is part of PHerc0343.
+- Against the ink labels of the two strips, the gain is not clear, as the table shows.
+- Over the whole PHerc0841 strip it took 6.0 seconds per cube, against 4.0 for one reading.
 
 To compare the modes on the two benchmark strips yourself, see [Reproduce](#reproduce).
 
@@ -217,7 +222,7 @@ These commands now use `--speed exact`. To compare modes, run the two strips onc
 
 ```bash
 $RUN benchmark/compare_modes.py --data data/ --out modes.json --figure modes.png \
-    --run original=runs/original --run fast=runs/fast --run fastest=runs/fastest
+    --run original=runs/original --run fast=runs/fast --run fastest=runs/fastest     # about 20 minutes, no GPU
 $RUN tests/test_fast.py     # no GPU, weights or data needed; about 1.5 minutes
 ```
 
