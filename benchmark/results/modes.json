@@ -1,0 +1,267 @@
+{
+ "reference": "original",
+ "strips": {
+  "PHerc1447": {
+   "original": {
+    "auc": 0.811,
+    "ci95": [
+     0.762,
+     0.862
+    ],
+    "coverage": 0.9691,
+    "outside_surface_training_cubes": {
+     "auc": 0.795,
+     "ci95": [
+      0.738,
+      0.854
+     ]
+    }
+   },
+   "fast": {
+    "auc": 0.811,
+    "ci95": [
+     0.761,
+     0.861
+    ],
+    "auc_minus_reference": {
+     "delta": -0.0,
+     "ci95": [
+      -0.0,
+      0.0
+     ]
+    },
+    "coverage": 0.9691,
+    "outside_surface_training_cubes": {
+     "auc": 0.795,
+     "ci95": [
+      0.738,
+      0.854
+     ],
+     "auc_minus_reference": {
+      "delta": -0.0,
+      "ci95": [
+       -0.001,
+       -0.0
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 148,
+     "identical_cubes": 0,
+     "same_sheet_count": 136,
+     "voxels_in_both": 0.9977,
+     "correlation": 0.9984,
+     "median_change": 0.0,
+     "change_95th_percentile": 0.003
+    }
+   },
+   "fastest": {
+    "auc": 0.812,
+    "ci95": [
+     0.762,
+     0.862
+    ],
+    "auc_minus_reference": {
+     "delta": 0.001,
+     "ci95": [
+      -0.003,
+      0.004
+     ]
+    },
+    "coverage": 0.9686,
+    "outside_surface_training_cubes": {
+     "auc": 0.795,
+     "ci95": [
+      0.739,
+      0.853
+     ],
+     "auc_minus_reference": {
+      "delta": 0.0,
+      "ci95": [
+       -0.004,
+       0.004
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 148,
+     "identical_cubes": 0,
+     "same_sheet_count": 74,
+     "voxels_in_both": 0.9486,
+     "correlation": 0.9765,
+     "median_change": 0.001,
+     "change_95th_percentile": 0.022
+    }
+   },
+   "fastest, four readings": {
+    "auc": 0.814,
+    "ci95": [
+     0.766,
+     0.867
+    ],
+    "auc_minus_reference": {
+     "delta": 0.002,
+     "ci95": [
+      -0.008,
+      0.013
+     ]
+    },
+    "coverage": 0.9686,
+    "outside_surface_training_cubes": {
+     "auc": 0.79,
+     "ci95": [
+      0.736,
+      0.85
+     ],
+     "auc_minus_reference": {
+      "delta": -0.005,
+      "ci95": [
+       -0.02,
+       0.011
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 148,
+     "identical_cubes": 0,
+     "same_sheet_count": 74,
+     "voxels_in_both": 0.9486,
+     "correlation": 0.9254,
+     "median_change": 0.008,
+     "change_95th_percentile": 0.057
+    }
+   }
+  },
+  "PHerc0841": {
+   "original": {
+    "auc": 0.858,
+    "ci95": [
+     0.816,
+     0.912
+    ],
+    "coverage": 0.8542,
+    "outside_surface_training_cubes": {
+     "auc": 0.855,
+     "ci95": [
+      0.789,
+      0.92
+     ]
+    }
+   },
+   "fast": {
+    "auc": 0.857,
+    "ci95": [
+     0.814,
+     0.912
+    ],
+    "auc_minus_reference": {
+     "delta": -0.001,
+     "ci95": [
+      -0.002,
+      0.0
+     ]
+    },
+    "coverage": 0.8542,
+    "outside_surface_training_cubes": {
+     "auc": 0.853,
+     "ci95": [
+      0.789,
+      0.92
+     ],
+     "auc_minus_reference": {
+      "delta": -0.001,
+      "ci95": [
+       -0.003,
+       0.001
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 219,
+     "identical_cubes": 0,
+     "same_sheet_count": 146,
+     "voxels_in_both": 0.9805,
+     "correlation": 0.9919,
+     "median_change": 0.0,
+     "change_95th_percentile": 0.013
+    }
+   },
+   "fastest": {
+    "auc": 0.858,
+    "ci95": [
+     0.811,
+     0.916
+    ],
+    "auc_minus_reference": {
+     "delta": -0.0,
+     "ci95": [
+      -0.007,
+      0.006
+     ]
+    },
+    "coverage": 0.8526,
+    "outside_surface_training_cubes": {
+     "auc": 0.854,
+     "ci95": [
+      0.783,
+      0.921
+     ],
+     "auc_minus_reference": {
+      "delta": -0.001,
+      "ci95": [
+       -0.011,
+       0.009
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 219,
+     "identical_cubes": 0,
+     "same_sheet_count": 41,
+     "voxels_in_both": 0.8294,
+     "correlation": 0.9177,
+     "median_change": 0.008,
+     "change_95th_percentile": 0.093
+    }
+   },
+   "fastest, four readings": {
+    "auc": 0.868,
+    "ci95": [
+     0.825,
+     0.919
+    ],
+    "auc_minus_reference": {
+     "delta": 0.01,
+     "ci95": [
+      -0.003,
+      0.024
+     ]
+    },
+    "coverage": 0.8526,
+    "outside_surface_training_cubes": {
+     "auc": 0.863,
+     "ci95": [
+      0.799,
+      0.923
+     ],
+     "auc_minus_reference": {
+      "delta": 0.008,
+      "ci95": [
+       -0.011,
+       0.037
+      ]
+     }
+    },
+    "cubes": {
+     "cubes": 219,
+     "identical_cubes": 0,
+     "same_sheet_count": 41,
+     "voxels_in_both": 0.8294,
+     "correlation": 0.8916,
+     "median_change": 0.015,
+     "change_95th_percentile": 0.109
+    }
+   }
+  }
+ }
+}

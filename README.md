@@ -3,7 +3,7 @@
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
-- **`--readings 4`**: averages four mirrored readings of every tile. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
+- **`--readings 4`**: averages four mirrored readings of every tile, with villa's own mirror averaging. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--z-range`**: one command lays out the cubes for part of a scan, blends them while it runs and writes one OME-Zarr. It deletes cube files that it no longer needs. Like the original, it continues after a crash.
 
 | Setting | Seconds per cube | Speed-up (95% interval) | Speed-up without the original's pauses | AUC PHerc1447 | AUC PHerc0841 |
@@ -18,7 +18,7 @@ Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times 
 
 **Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds.
 
-The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting reads ink better than another. See [Speed modes](#speed-modes) for the differences.
+The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. The full results are in [timing.json](benchmark/results/timing.json) and [modes.json](benchmark/results/modes.json). Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting reads ink better than another. See [Speed modes](#speed-modes) for the differences.
 
 Everything below is the original README, updated where this fork differs.
 
@@ -168,7 +168,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
     --z-range 13568 14080 --box 2304 3072 2176 2944 --speed fastest --out out/
 ```
 
-This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, the command covers whole slices. For a slice of 7,700 x 7,700 voxels, this z-range is 10,800 cubes: up to about 10 hours on an RTX 3070 and up to 270 GB of cube files at a time. Cubes without papyrus lower both. We have tested the command on a block of 12 cubes, not on whole slices.
+This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, the command covers whole slices. For a slice of 7,700 x 7,700 voxels, this z-range is 10,800 cubes: about 10 to 12 hours on an RTX 3070 and up to 180 GB of cube files at a time. Cubes without papyrus lower both. We have tested the command on a block of 12 cubes, not on whole slices.
 
 - Cubes are spaced 128 voxels apart, and the last one ends exactly at the end of the range. `--box Y0 Y1 X0 X1` covers only part of each slice.
 - Cubes that are all zeros are skipped. For cubes that are partly zero, it reports how many there were at the end: masked papyrus, or chunks missing on disk.
@@ -232,4 +232,4 @@ The PHerc1447 result was made with this tool. The PHerc0841 cubes came from the 
 
 ## Credits and licence
 
-This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader` (both MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in `dec31_summary_figure.png` and `modes.png`, which are therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.
+This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader`, and `--readings 4` calls villa's mirror averaging (all MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in `dec31_summary_figure.png` and `modes.png`, which are therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.
