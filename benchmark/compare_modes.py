@@ -5,7 +5,9 @@
         --out runs/modes.json --figure runs/modes.png
 
 Each run folder holds PHerc1447/ and PHerc0841/ as written by incrop_3d_ink.py. Scoring is benchmark.py's: the same
-surface points, labels, blending and block bootstrap, with paired differences between runs. It uses no GPU.
+surface points, labels, blending and block bootstrap, with paired differences between runs. It uses no GPU. The bootstrap
+resamples blocks of 256 px, about the size of a letter: smaller blocks treat parts of one letter as independent, which
+makes the intervals too narrow. Each score is also given without the cubes that touch the surface model's training data.
 """
 import argparse
 import json
@@ -52,6 +54,19 @@ def cube_differences(strip, folder, reference):
     )
 
 
+def paired(images, ink, use, reference, args):
+    """AUC of every run and its difference from the reference, all from one bootstrap."""
+    result = benchmark.score(images, ink, use, ours=reference, rounds=args.rounds, side=args.block)
+    out = {}
+    for name in images:
+        out[name] = dict(result[name])
+        if name != reference:
+            loss = result["mesh_free_minus"][name]  # reference minus this run
+            low, high = loss["ci95"]
+            out[name]["auc_minus_reference"] = dict(delta=-loss["delta"], ci95=[-high, -low])
+    return out
+
+
 def draw(maps, scores, strips, out):
     """One column per strip: the human label, then the ink map of every run with one contrast rule."""
     import figure
@@ -87,11 +102,14 @@ def main():
     p.add_argument("--run", action="append", required=True, metavar="NAME=FOLDER", help="first one is the reference")
     p.add_argument("--strip", action="append", choices=("PHerc1447", "PHerc0841"), help="default: both")
     p.add_argument("--out", type=Path, required=True, help="JSON with all numbers")
+    p.add_argument("--block", type=int, default=256, help="side of the resampled blocks in pixels (default: 256)")
+    p.add_argument("--rounds", type=int, default=2000, help="bootstrap rounds (default: 2000)")
     p.add_argument("--figure", type=Path, help="PNG with the ink maps side by side (needs both strips)")
     args = p.parse_args()
     runs = {name: Path(folder) for name, folder in (r.split("=", 1) for r in args.run)}
     reference = next(iter(runs))
     strips = json.loads((benchmark.HERE / "strips.json").read_text())
+    windows = json.loads((args.data / "docs/atlas_windows.json").read_text())
     scores, maps = {}, {}
     for scroll in args.strip or strips:
         strip = benchmark.Strip(args.data, runs[reference], scroll, strips[scroll])
@@ -102,13 +120,12 @@ def main():
         ink, area = strip.full["ink"][strip.cut], strip.full["area"][strip.cut] & strip.ok
         maps[scroll] = dict(ink=ink, area=area, ok=strip.ok, runs=images)
         scores[scroll] = {}
-        result = benchmark.score(images, ink, area, ours=reference)  # one bootstrap, so the runs are paired
+        result = paired(images, ink, area, reference, args)
+        outside = paired(images, ink, area & ~benchmark.near_training(strip, windows)[1], reference, args)
         for name, folder in runs.items():
             entry = dict(result[name], coverage=round(float((images[name][strip.ok] > 0).mean()), 4))
+            entry["outside_surface_training_cubes"] = outside[name]
             if name != reference:
-                loss = result["mesh_free_minus"][name]  # reference minus this run
-                low, high = loss["ci95"]
-                entry["auc_minus_reference"] = dict(delta=-loss["delta"], ci95=[-high, -low])
                 entry["cubes"] = cube_differences(strip, folder / scroll / "cubes", runs[reference] / scroll / "cubes")
             scores[scroll][name] = entry
             print(scroll, name, json.dumps(entry), flush=True)

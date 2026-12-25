@@ -121,11 +121,11 @@ def interval(samples):
     return [round(float(v), 3) for v in np.nanpercentile(samples, [2.5, 97.5])]
 
 
-def score(maps, ink, use, ours="mesh_free", rounds=400):
-    """AUC with a 95% interval from resampling 64 px (0.6 mm) blocks, and paired differences from `ours`."""
+def score(maps, ink, use, ours="mesh_free", rounds=400, side=64):
+    """AUC with a 95% interval from resampling blocks of `side` px (64 is 0.6 mm), and paired differences from `ours`."""
     yy, xx = np.mgrid[0 : use.shape[0], 0 : use.shape[1]]
     use = use & (yy % 2 == 0) & (xx % 2 == 0)
-    y, block = ink[use], (yy[use] // 64) * 1000 + xx[use] // 64
+    y, block = ink[use], (yy[use] // side) * 1000 + xx[use] // side
     ids, inverse = np.unique(block, return_inverse=True)
     groups = [np.flatnonzero(inverse == i) for i in range(len(ids))]
     rng = np.random.default_rng(0)
