@@ -2,7 +2,7 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--speed`**: the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
+- **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--z-range`**: one command lays out the cubes for part of a scan, blends them while it runs and writes one OME-Zarr. It deletes cube files that it no longer needs. Like the original, it continues after a crash.
 
