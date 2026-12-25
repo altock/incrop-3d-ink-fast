@@ -248,7 +248,7 @@ class RunGrid(unittest.TestCase):
 
 @dataclasses.dataclass(frozen=True)
 class FakeReader:
-    """Stands in for reader-v3: the tile's own content, plus a bias towards one corner."""
+    """Stands in for reader-v3: the tile's own content, plus a bias towards one side."""
 
     model: object
     preprocessing: str = "tifxyz_robust"
@@ -258,28 +258,49 @@ class FakeReader:
 BIAS = torch.linspace(-1, 1, tool.PATCH)[:, None] + torch.linspace(-2, 3, tool.PATCH) ** 2
 
 
+DEPTH = torch.linspace(0, 2 / len(tool.LAYERS), len(tool.LAYERS))[:, None, None]  # the order of the layers matters
+
+
 def biased(x):
     """Logits of the made-up reader for tiles of shape (batch, 1, layers, height, width)."""
-    return x.float().mean(2) + BIAS.to(x.device)
+    return (x.float() * DEPTH).sum(2) + BIAS
+
+
+def flat_sheet():
+    """Points, normals and mask of one flat sheet through the middle of a cube."""
+    middle = torch.arange(tool.PATCH).float() - (tool.PATCH - tool.SIDE) / 2
+    rows, cols = torch.meshgrid(middle, middle, indexing="ij")
+    points = torch.stack((torch.full_like(rows, 128), rows, cols), -1)[None]
+    mask = ((points >= 0) & (points <= tool.SIDE - 1)).all(-1)
+    return points, torch.tensor([1.0, 0, 0]).expand_as(points), mask
 
 
 class Readings(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, tool, "dev", tool.dev)
+        tool.dev = torch.device("cpu")
+        self.raw = np.random.default_rng(0).integers(0, 256, (tool.SIDE,) * 3, np.uint8)
+        self.ct = torch.from_numpy(self.raw.astype(np.float32))
+
     def test_four_readings_average_the_mirrored_views(self):
-        tool.dev, before = torch.device("cpu"), tool.dev
-        self.addCleanup(setattr, tool, "dev", before)
-        ct = torch.randint(0, 256, (tool.SIDE,) * 3, generator=torch.Generator().manual_seed(0)).float()
-        middle = torch.arange(tool.PATCH).float() - (tool.PATCH - tool.SIDE) / 2
-        rows, cols = torch.meshgrid(middle, middle, indexing="ij")
-        points = torch.stack((torch.full_like(rows, 128), rows, cols), -1)[None]
-        normals = torch.tensor([1.0, 0, 0]).expand_as(points)
-        mask = ((points >= 0) & (points <= tool.SIDE - 1)).all(-1)
         seen = []  # what the reader is given in one reading: each view must be turned back to match it
-        one = tool.read_ink(FakeReader(lambda x: seen.append(x) or biased(x)), ct, points, normals, mask)
-        four = tool.read_ink(FakeReader(biased), ct, points, normals, mask, readings=4)
-        content = seen[0].mean(2)[0, 0]
+        one = tool.read_ink(FakeReader(lambda x: seen.append(x) or biased(x)), self.ct, *flat_sheet())
+        four = tool.read_ink(FakeReader(biased), self.ct, *flat_sheet(), readings=4)
+        content = (seen[0] * DEPTH).sum(2)[0, 0]
         torch.testing.assert_close(one[0], torch.sigmoid(content + BIAS), atol=1e-5, rtol=0)
         views = [torch.sigmoid(content + BIAS.flip(f)) for f in ((), (0,), (1,), (0, 1))]
         torch.testing.assert_close(four[0], torch.stack(views).mean(0), atol=1e-5, rtol=0)
+
+    def test_a_cube_gets_as_many_readings_as_asked(self):
+        sheet = flat_sheet()
+        with (
+            mock.patch.object(tool, "predict_surface", lambda *a: ()),
+            mock.patch.object(tool, "split_sheets", lambda: sheet),
+        ):
+            for readings in (1, 4):
+                cube = tool.process_cube(None, FakeReader(biased), self.raw, (0, 0, 0), (0, 0), readings=readings)
+                ink = tool.read_ink(FakeReader(biased), self.ct, *sheet, readings=readings)
+                np.testing.assert_allclose(cube["values"], tool.pack(*tool.splat(ink, *sheet))["values"], atol=1e-6)
 
 
 class Tune(unittest.TestCase):
@@ -426,6 +447,10 @@ class CommandLine(unittest.TestCase):
         self.refused("weights", *cube, one)
         (self.root / "out/settings.json").unlink()
         self.refused("no settings.json", *cube, one)
+        grid = ("--z-range", "0", "256", "--umbilicus", one)  # a finished z-range keeps no cube files
+        self.main(*grid, out="grid")
+        (self.root / "grid/settings.json").unlink()
+        self.refused("no settings.json", *grid, "--readings", "4", out="grid")
 
 
 class Files(unittest.TestCase):

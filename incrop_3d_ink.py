@@ -686,8 +686,8 @@ def check_settings(out, settings):
         changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
         if changed:
             raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
-    elif any((out / "cubes").glob("cube_*.npz")):
-        raise SystemExit(f"{out} holds cubes but no settings.json, Use a new --out folder.")
+    elif (out / "progress.json").is_file() or any((out / "cubes").glob("cube_*.npz")):
+        raise SystemExit(f"{out} holds a run but no settings.json. Use a new --out folder.")
     path.write_text(json.dumps(settings, indent=1))
 
 
