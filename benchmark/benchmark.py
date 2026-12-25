@@ -127,14 +127,15 @@ def score(maps, ink, use, ours="mesh_free", rounds=400, side=64):
     use = use & (yy % 2 == 0) & (xx % 2 == 0)
     y, block = ink[use], (yy[use] // side) * 1000 + xx[use] // side
     ids, inverse = np.unique(block, return_inverse=True)
-    groups = [np.flatnonzero(inverse == i) for i in range(len(ids))]
     rng = np.random.default_rng(0)
     flat = {name: image[use] for name, image in maps.items()}
+    level = {name: np.unique(values, return_inverse=True)[1] for name, values in flat.items()}
     boot = {name: [] for name in maps}
     for _ in range(rounds):
-        pick = np.concatenate([groups[j] for j in rng.integers(0, len(groups), len(groups))])
-        for name in maps:
-            boot[name].append(auc(flat[name][pick], y[pick]))
+        times = np.bincount(rng.integers(0, len(ids), len(ids)), minlength=len(ids))[inverse]  # each pixel is drawn
+        for name in maps:  # the same as auc() on the drawn pixels, without sorting them again
+            on, off = np.bincount(level[name], times * y), np.bincount(level[name], times * ~y)
+            boot[name].append(float((on * (np.cumsum(off) - off / 2)).sum() / (on.sum() * off.sum())))
 
     full = {name: auc(flat[name], y) for name in maps}
     out = {name: dict(auc=round(full[name], 3), ci95=interval(boot[name])) for name in maps}

@@ -2,9 +2,9 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--speed`**: the same models run up to 4 times faster on the same GPU. The default finds the same sheets as the original, with ink values that differ by less than 0.0000004. The original's own values vary that much from run to run.
+- **`--speed`**: the same models run up to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
-- **`--z-range`**: one command covers part of a scan and writes one OME-Zarr. It resumes after a crash and keeps few files on disk.
+- **`--z-range`**: one command lays out the cubes for part of a scan, blends them while it runs and writes one OME-Zarr. It deletes cube files that it no longer needs. Like the original, it continues after a crash.
 
 | Setting | Seconds per cube | Speed-up (95% interval) | AUC PHerc1447 | AUC PHerc0841 |
 |---|---|---|---|---|
@@ -54,7 +54,25 @@ stos was trained on 2.4 um scans, so 8-9 um input is outside its intended range.
 
 ## Install
 
-Needs an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs reserved about 4 GB of GPU memory. Tested on Linux under WSL2 with villa commit `f182f60`.
+Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`.
+
+The first `uv run` compiles three C++ packages of villa. They need a C++23 compiler (g++ 13 or later) and system libraries that uv does not install. On Ubuntu:
+
+```bash
+sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+    build-essential curl git libblosc-dev libblosc2-dev libboost-dev libceres-dev libconcurrentqueue-dev \
+    libcurl4-openssl-dev libeigen3-dev libjpeg-dev liblz4-dev libopencv-contrib-dev libopencv-dev libpng-dev \
+    libsqlite3-dev libsuitesparse-dev libtiff-dev libzstd-dev ninja-build nlohmann-json3-dev pkg-config \
+    qt6-base-dev zlib1g-dev
+```
+
+The build can use all memory of a computer with 16 GB and then hardly moves. Limit it before the first `uv run`:
+
+```bash
+export UV_CONCURRENT_BUILDS=1 CMAKE_BUILD_PARALLEL_LEVEL=3
+```
+
+The finished environment takes about 8 GB. Then get the code:
 
 ```bash
 git clone https://github.com/ScrollPrize/villa
@@ -93,7 +111,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most one cube |
 
 - **A z-range:** see [Cover a z-range](#cover-a-z-range).
-- **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`.
+- **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`. An estimate from many cubes does not fit the rule of the 3D Ink prize that each cube is read on its own: use `--umbilicus` there too.
 - **Overlap:** space the cubes 128 voxels apart for smooth blending.
 - **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`. It knows a scan by its id or its shape, at any `--level`.
 - **Missing data:** it warns when part of a cube is all zeros.
@@ -138,14 +156,16 @@ To compare the modes on the two benchmark strips yourself, see [Reproduce](#repr
 ```bash
 uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
     --volume /path/to/scan.zarr --voxel-um 9.366 --umbilicus umbilicus.json \
-    --z-range 13568 14080 --speed fastest --out out/
+    --z-range 13568 14080 --box 2304 3072 2176 2944 --speed fastest --out out/
 ```
 
-- Cubes are spaced 128 voxels apart, and the last one ends exactly at the end of the range. Add `--box Y0 Y1 X0 X1` to cover only part of each slice.
+This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, the command covers whole slices. For a slice of 7,700 x 7,700 voxels, this z-range is 10,800 cubes: up to about 10 hours on an RTX 3070 and up to 270 GB of cube files at a time. Cubes without papyrus lower both. We have tested the command on a block of 12 cubes, not on whole slices.
+
+- Cubes are spaced 128 voxels apart, and the last one ends exactly at the end of the range. `--box Y0 Y1 X0 X1` covers only part of each slice.
 - Cubes that are all zeros are skipped. For cubes that are partly zero, it reports how many there were at the end: masked papyrus, or chunks missing on disk.
 - `out/ink.zarr` grows while the run goes on. Cube files (about 25 MB each) are deleted once no later cube needs them, so the disk holds two or three layers of cubes. The tool prints the expected peak at the start. `--keep-cubes` keeps them all.
 - To continue after a crash, run the same command again.
-- **`--umbilicus` is required.** Every cube is read on its own, so a centre that this tool estimated from several cubes is refused. The file is either `{"centre_yx": [y, x]}`, in voxels of the level being read, or villa's format, `{"control_points": [{"z": 0, "y": 3500, "x": 3500}, ...]}`, in level-0 voxels and interpolated between points.
+- **`--umbilicus` is required.** Every cube is read on its own, so a centre that this tool estimated from several cubes is refused. The file is either `{"centre_yx": [y, x]}`, in voxels of the level being read, or villa's format, `{"control_points": [{"z": 0, "y": 3500, "x": 3500}, ...]}`, in level-0 voxels and interpolated between points. The Vesuvius Challenge publishes such files for some scans. We found none for six of the 13 scans of the 3D Ink prize.
 
 ## Running without a GPU
 
