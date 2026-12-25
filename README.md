@@ -3,7 +3,7 @@
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
 - **`--speed`**: the same models run up to 4 times faster on the same GPU. The default finds the same sheets as the original, with ink values that differ by less than 0.0000004. The original's own values vary that much from run to run.
-- **`--readings 4`**: averages four mirrored readings of every tile. Slower, with slightly better ink on some scrolls.
+- **`--readings 4`**: averages four mirrored readings of every tile. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--z-range`**: one command covers part of a scan and writes one OME-Zarr. It resumes after a crash and keeps few files on disk.
 
 | Setting | Seconds per cube | Speed-up (95% interval) | AUC PHerc1447 | AUC PHerc0841 |
@@ -14,7 +14,7 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 | `--speed fastest` | 3.3 | 3.99 (3.95 to 4.05) | 0.812 | 0.858 |
 | `--speed fastest --readings 4` | 5.0 | 2.65 (2.59 to 2.71) | 0.814 | 0.868 |
 
-Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models. The AUCs use all 367 cubes of the benchmark below. None of the differences from `original` is larger than the error of this benchmark.
+Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models. The AUCs use all 367 cubes of the benchmark below. Each AUC has a 95% interval of about ±0.03, so this benchmark does not show that any setting reads ink better than another.
 
 Everything below is the original README, updated where this fork differs.
 
@@ -105,7 +105,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `original` | Nothing: the original code path, with its pauses | The reference. Values vary by about 0.0000003 between runs |
 | `exact` (default) | No trips through the CPU, no fixed pauses, a fixed summing order | Byte for byte what `original` gives with a fixed summing order |
 | `fast` | Also villa's fused normalisation kernels, which villa ships but leaves off | Same 27 windows, slightly different rounding. A few sheets change |
-| `fastest` | Also 8 windows of 144 voxels instead of 27 of 128 | Different sheets in many cubes. Same accuracy within the error of this benchmark |
+| `fastest` | Also 8 windows of 144 voxels instead of 27 of 128 | Different sheets in many cubes. No measurable change in accuracy on this benchmark |
 
 ![Ink on the two benchmark strips in three modes](modes.png)
 
@@ -117,9 +117,9 @@ Against `original`, over all 367 cubes:
 | Change in AUC on PHerc0841 (95% interval) | -0.001 (-0.002 to -0.000) | -0.000 (-0.006 to 0.005) |
 | Cubes with a different number of sheets | 85 of 367 | 252 of 367 |
 | Correlation of the ink values, PHerc1447 / PHerc0841 | 0.998 / 0.992 | 0.977 / 0.918 |
-| Sheet voxels found by both, PHerc1447 / PHerc0841 | 99.8% / 98.1% | 94.9% / 82.9% |
+| Sheet voxels found by both, as a share of those found by either, PHerc1447 / PHerc0841 | 99.8% / 98.1% | 94.9% / 82.9% |
 
-So `fastest` is as accurate on these strips, but it is not the same output. Use `exact` if you need to match earlier results.
+So we measured no loss of accuracy with `fastest` on these strips, but its output is not the same. Use `exact` if you need to match earlier results.
 
 - **Why the windows can grow:** the surface model scales its position code to the window size. `fastest` keeps the spacing the model was trained with, so a larger window looks like more of the same papyrus and not like a zoomed-out view.
 - **Pauses:** the original sleeps 40 ms after every third window and 250 ms after every cube to protect the display driver of a shared GPU. Part of the gain of `exact` is leaving these out. If your display stutters, use `--speed original`.
