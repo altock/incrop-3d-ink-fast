@@ -2,19 +2,23 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--speed`**: the same models run up to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
+- **`--speed`**: the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--z-range`**: one command lays out the cubes for part of a scan, blends them while it runs and writes one OME-Zarr. It deletes cube files that it no longer needs. Like the original, it continues after a crash.
 
-| Setting | Seconds per cube | Speed-up (95% interval) | AUC PHerc1447 | AUC PHerc0841 |
-|---|---|---|---|---|
-| `--speed original` | 13.2 | 1 | 0.811 | 0.858 |
-| `--speed exact` (default) | 8.7 | 1.50 (1.48 to 1.55) | as `original` | as `original` |
-| `--speed fast` | 5.4 | 2.42 (2.40 to 2.47) | 0.811 | 0.857 |
-| `--speed fastest` | 3.3 | 3.99 (3.95 to 4.05) | 0.812 | 0.858 |
-| `--speed fastest --readings 4` | 5.0 | 2.65 (2.59 to 2.71) | 0.814 | 0.868 |
+| Setting | Seconds per cube | Speed-up (95% interval) | Speed-up without the original's pauses | AUC PHerc1447 | AUC PHerc0841 |
+|---|---|---|---|---|---|
+| `--speed original` | 13.2 | 1 | | 0.811 | 0.858 |
+| `--speed exact` (default) | 8.7 | 1.50 (1.48 to 1.55) | 1.39 | as `original` | as `original` |
+| `--speed fast` | 5.4 | 2.42 (2.40 to 2.47) | 2.24 | 0.811 | 0.857 |
+| `--speed fastest` | 3.3 | 3.99 (3.95 to 4.05) | 3.70 | 0.812 | 0.858 |
+| `--speed fastest --readings 4` | 5.0 | 2.65 (2.59 to 2.71) | 2.45 | 0.814 | 0.868 |
 
-Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models. The AUCs use all 367 cubes of the benchmark below. Each AUC has a 95% interval of about ±0.03, so this benchmark does not show that any setting reads ink better than another.
+Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models.
+
+**Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds.
+
+The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. Each AUC has a 95% interval of about ±0.03, so this benchmark does not show that any setting reads ink better than another.
 
 Everything below is the original README, updated where this fork differs.
 
