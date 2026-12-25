@@ -277,11 +277,13 @@ def patch_starts(length):
 
 
 @torch.inference_mode()
-def read_ink(reader, ct, points, normals, mask, on_gpu=False):
+def read_ink(reader, ct, points, normals, mask, on_gpu=False, readings=1):
     """Ink probability for every sheet pixel. Only voxels of this cube are read; layers outside it are zero.
-    With `on_gpu`, the reader's input is normalised without a trip through the CPU; the values are the same."""
-    from vesuvius.ink_detection.inference.infer import logits_to_probabilities, normalize_flat_patch
+    With `on_gpu`, the reader's input is normalised without a trip through the CPU; the values are the same.
+    With 4 `readings`, it averages the tile as it is, mirrored each way, and mirrored both ways."""
+    from vesuvius.ink_detection.inference.infer import normalize_flat_patch, predict_with_mirror_tta
 
+    mirrors = {1: (), 4: (1, 2)}[readings]  # the rows and columns of a (layer, row, column) tile
     count, height, width = mask.shape
     out = torch.zeros(count, height, width, device=dev)
     weight = torch.zeros_like(out)
@@ -303,8 +305,7 @@ def read_ink(reader, ct, points, normals, mask, on_gpu=False):
                     x = torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1).to(dev)
                 x = x[None, None]
                 with torch.autocast(dev.type, dtype=reader.amp_dtype or torch.float16, enabled=dev.type == "cuda"):
-                    logits = reader.model(x)
-                prob = logits_to_probabilities(logits, image_hw=(PATCH, PATCH))[0, 0]
+                    prob = predict_with_mirror_tta(reader.model, x, tta_axes=mirrors, tta_batch_size=1)[0, 0]
                 out[k, y0:y1, x0:x1] += (prob * window)[inner]
                 weight[k, y0:y1, x0:x1] += window[inner]
                 breathe()
@@ -332,11 +333,11 @@ def splat(prob, points, normals, mask):
     return value.view(SIDE, SIDE, SIDE), weight.view(SIDE, SIDE, SIDE)
 
 
-def process_cube(surface_model, reader, raw, origin, centre, mode=None):
+def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings=1):
     """One cube -> {sheets, mask_bits, values}: ink probability on recto voxels, packed.
 
     `centre` is the scroll centre (y, x), or one centre per slice of the cube. `mode` is an entry of fast.MODES whose
-    fast.tune() was applied to the surface model, or None for the original path.
+    fast.tune() was applied to the surface model, or None for the original path. `readings` is as in read_ink.
     """
     ct = torch.from_numpy(raw.astype(np.float32)).to(dev)
     axis = torch.arange(SIDE, device=dev).float()
@@ -352,7 +353,7 @@ def process_cube(surface_model, reader, raw, origin, centre, mode=None):
     sheets = split_sheets(*surface)
     if sheets is None:
         return dict(sheets=np.array(0))
-    ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None)
+    ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None, readings=readings)
     if mode is None:
         return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
     with fast.deterministic():
@@ -715,6 +716,13 @@ def parse_args():
         default="exact",
         help="exact (default): same output as original. fast, fastest: faster still, output differs; see README",
     )
+    p.add_argument(
+        "--readings",
+        type=int,
+        choices=(1, 4),
+        default=1,
+        help="4: average four mirrored readings of every tile. Slower; see README (default: 1)",
+    )
     p.add_argument("--out", type=Path, required=True, help="output folder; finished cubes found there are skipped")
     p.add_argument(
         "--umbilicus",
@@ -809,6 +817,7 @@ def main():
             volume=args.volume,
             level=args.level,
             speed=args.speed,
+            readings=args.readings,
             device=dev.type,
             z_range=args.z_range,
             box=args.box,
@@ -840,7 +849,7 @@ def main():
                         f"cube {count['computed'] + 1} of at most {len(origins)}, {temperature:.0f} C, {power:.0f} W, "
                         f"{memory:.0f} MiB, {time.time() - start:.0f} s\n"
                     )
-        result = process_cube(surface_model, reader, raw, origin, centres[origin[0]], mode)
+        result = process_cube(surface_model, reader, raw, origin, centres[origin[0]], mode, args.readings)
         count["computed"] += 1
         if not mode:
             gc.collect()

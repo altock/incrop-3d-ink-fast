@@ -3,6 +3,7 @@
 uv run --project "$VILLA_DIR/vesuvius" --extra models python tests/test_fast.py
 """
 import contextlib
+import dataclasses
 import functools
 import io
 import json
@@ -245,6 +246,42 @@ class RunGrid(unittest.TestCase):
         self.assertTrue(files(out / "ink.zarr") == self.expected)
 
 
+@dataclasses.dataclass(frozen=True)
+class FakeReader:
+    """Stands in for reader-v3: the tile's own content, plus a bias towards one corner."""
+
+    model: object
+    preprocessing: str = "tifxyz_robust"
+    amp_dtype: object = None
+
+
+BIAS = torch.linspace(-1, 1, tool.PATCH)[:, None] + torch.linspace(-2, 3, tool.PATCH) ** 2
+
+
+def biased(x):
+    """Logits of the made-up reader for tiles of shape (batch, 1, layers, height, width)."""
+    return x.float().mean(2) + BIAS.to(x.device)
+
+
+class Readings(unittest.TestCase):
+    def test_four_readings_average_the_mirrored_views(self):
+        tool.dev, before = torch.device("cpu"), tool.dev
+        self.addCleanup(setattr, tool, "dev", before)
+        ct = torch.randint(0, 256, (tool.SIDE,) * 3, generator=torch.Generator().manual_seed(0)).float()
+        middle = torch.arange(tool.PATCH).float() - (tool.PATCH - tool.SIDE) / 2
+        rows, cols = torch.meshgrid(middle, middle, indexing="ij")
+        points = torch.stack((torch.full_like(rows, 128), rows, cols), -1)[None]
+        normals = torch.tensor([1.0, 0, 0]).expand_as(points)
+        mask = ((points >= 0) & (points <= tool.SIDE - 1)).all(-1)
+        seen = []  # what the reader is given in one reading: each view must be turned back to match it
+        one = tool.read_ink(FakeReader(lambda x: seen.append(x) or biased(x)), ct, points, normals, mask)
+        four = tool.read_ink(FakeReader(biased), ct, points, normals, mask, readings=4)
+        content = seen[0].mean(2)[0, 0]
+        torch.testing.assert_close(one[0], torch.sigmoid(content + BIAS), atol=1e-5, rtol=0)
+        views = [torch.sigmoid(content + BIAS.flip(f)) for f in ((), (0,), (1,), (0, 1))]
+        torch.testing.assert_close(four[0], torch.stack(views).mean(0), atol=1e-5, rtol=0)
+
+
 class Tune(unittest.TestCase):
     """fast.tune() on small pieces of villa's model. A renamed class or method in villa must not pass unnoticed."""
 
@@ -297,7 +334,7 @@ class CommandLine(unittest.TestCase):
         for name in ("reader", "surface", "backbone"):
             (self.root / name).write_text(name)
         self.levels = {"0": np.full((1024, 512, 512), 9, np.uint8), "1": np.full((512, 256, 256), 9, np.uint8)}
-        self.centres = {}
+        self.centres, self.readings = {}, None
 
     def umbilicus(self, **data):
         path = self.root / f"umbilicus{len(list(self.root.glob('umb*')))}.json"
@@ -309,8 +346,8 @@ class CommandLine(unittest.TestCase):
         weights = [w for name in ("reader", "surface", "backbone") for w in (f"--{name}", str(self.root / name))]
         argv = ["tool", "--volume", "scan.zarr", "--device", "cpu", "--out", str(self.root / out), *weights, *args]
 
-        def process_cube(surface_model, reader, raw, origin, centre, mode=None):
-            self.centres[origin] = np.broadcast_to(centre, (256, 2))
+        def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings=1):
+            self.centres[origin], self.readings = np.broadcast_to(centre, (256, 2)), readings
             return fake_cube(origin)
 
         printed = io.StringIO()
@@ -369,6 +406,14 @@ class CommandLine(unittest.TestCase):
         printed = self.main("--z-range", "0", "1024", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
         self.assertIn("3 empty", printed)
         self.assertRegex(printed, r"[1-9]\d* cubes were partly all zero")
+
+    def test_readings(self):
+        cube = ("--origin", "0", "0", "0", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
+        self.main(*cube)
+        self.assertEqual(self.readings, 1)  # unless asked
+        self.refused("readings", *cube, "--readings", "4")
+        self.main(*cube, "--readings", "4", out="four")
+        self.assertEqual(self.readings, 4)
 
     def test_other_settings_need_another_folder(self):
         one, two = self.umbilicus(centre_yx=[1, 2]), self.umbilicus(centre_yx=[1, 3])

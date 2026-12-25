@@ -105,6 +105,11 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 - `fast` and `fastest` need CUDA, and villa's fused kernels need an RTX 30 card or later. On older cards the tool warns and uses plain kernels. `original` and `exact` also run on the CPU.
 - One output folder holds one mode. The tool refuses to mix them.
 
+**`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. Each of these numbers compares `--speed fastest` with four readings against one:
+
+- On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817, and 0.851 against 0.836. This is agreement with another model's map, not a test of whether people can read more.
+- On the two strips with human labels, the gain is not clear: AUC +0.001 (95% interval -0.008 to 0.012) on PHerc1447 and +0.010 (-0.003 to 0.024) on PHerc0841.
+
 To compare the modes on the two benchmark strips yourself, see [Reproduce](#reproduce).
 
 ## Cover a z-range
