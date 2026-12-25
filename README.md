@@ -2,10 +2,19 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--speed`**: the same models run up to @@FASTEST@@ times faster on the same GPU. The default finds the same sheets as the original, with ink values that differ by less than 0.0000004. The original's own values vary that much from run to run.
+- **`--speed`**: the same models run up to 4 times faster on the same GPU. The default finds the same sheets as the original, with ink values that differ by less than 0.0000004. The original's own values vary that much from run to run.
+- **`--readings 4`**: averages four mirrored readings of every tile. Slower, with slightly better ink on some scrolls.
 - **`--z-range`**: one command covers part of a scan and writes one OME-Zarr. It resumes after a crash and keeps few files on disk.
 
-@@TABLE@@
+| Setting | Seconds per cube | Speed-up (95% interval) | AUC PHerc1447 | AUC PHerc0841 |
+|---|---|---|---|---|
+| `--speed original` | 13.2 | 1 | 0.811 | 0.858 |
+| `--speed exact` (default) | 8.7 | 1.50 (1.48 to 1.55) | as `original` | as `original` |
+| `--speed fast` | 5.4 | 2.42 (2.40 to 2.47) | 0.811 | 0.857 |
+| `--speed fastest` | 3.3 | 3.99 (3.95 to 4.05) | 0.812 | 0.858 |
+| `--speed fastest --readings 4` | 5.0 | 2.65 (2.59 to 2.71) | 0.814 | 0.868 |
+
+Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models. The AUCs use all 367 cubes of the benchmark below. None of the differences from `original` is larger than the error of this benchmark.
 
 Everything below is the original README, updated where this fork differs.
 
@@ -98,7 +107,19 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `fast` | Also villa's fused normalisation kernels, which villa ships but leaves off | Same 27 windows, slightly different rounding. A few sheets change |
 | `fastest` | Also 8 windows of 144 voxels instead of 27 of 128 | Different sheets in many cubes. Same accuracy within the error of this benchmark |
 
-@@MODES@@
+![Ink on the two benchmark strips in three modes](modes.png)
+
+Against `original`, over all 367 cubes:
+
+| | `fast` | `fastest` |
+|---|---|---|
+| Change in AUC on PHerc1447 (95% interval) | -0.000 (-0.000 to 0.000) | +0.001 (-0.002 to 0.004) |
+| Change in AUC on PHerc0841 (95% interval) | -0.001 (-0.002 to -0.000) | -0.000 (-0.006 to 0.005) |
+| Cubes with a different number of sheets | 85 of 367 | 252 of 367 |
+| Correlation of the ink values, PHerc1447 / PHerc0841 | 0.998 / 0.992 | 0.977 / 0.918 |
+| Sheet voxels found by both, PHerc1447 / PHerc0841 | 99.8% / 98.1% | 94.9% / 82.9% |
+
+So `fastest` is as accurate on these strips, but it is not the same output. Use `exact` if you need to match earlier results.
 
 - **Why the windows can grow:** the surface model scales its position code to the window size. `fastest` keeps the spacing the model was trained with, so a larger window looks like more of the same papyrus and not like a zoomed-out view.
 - **Pauses:** the original sleeps 40 ms after every third window and 250 ms after every cube to protect the display driver of a shared GPU. Part of the gain of `exact` is leaving these out. If your display stutters, use `--speed original`.
