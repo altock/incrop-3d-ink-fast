@@ -203,5 +203,34 @@
     5.272
    ]
   }
+ },
+ "reading_test": {
+  "note": "Blind test of 2026-12-25 on the lines of PHerc0343 and PHerc0306B. Twelve new sessions of an AI model: each of the 22 letters was read twice on its own and twice in the whole line, so there are 88 answers per version. An answer is right if its first choice is the published letter. The interval resamples letters.",
+  "letters": 22,
+  "answers": 88,
+  "right": {
+   "today one": {
+    "single_letters": 18,
+    "whole_lines": 23,
+    "together": 41
+   },
+   "largest four": {
+    "single_letters": 21,
+    "whole_lines": 18,
+    "together": 39
+   },
+   "official map": {
+    "single_letters": 24,
+    "whole_lines": 32,
+    "together": 56
+   }
+  },
+  "largest_four_minus_today_one": {
+   "difference": -2,
+   "ci95": [
+    -11,
+    8
+   ]
+  }
  }
 }

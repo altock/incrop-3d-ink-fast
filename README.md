@@ -17,7 +17,7 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 
 Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube. They leave out the first cube of each run, loading the models, and the final blending into one Zarr. Larger cubes were timed separately: see [Larger cubes](#larger-cubes).
 
-**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. On 24 other cubes, six from each of four scrolls, `fastest` went from 3.3 to 3.0 seconds per cube (1.12 times faster) and wrote the same files, bit for bit. The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away ([speedups.json](benchmark/results/speedups.json)). The tables and the text here still show the older times.
+**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. We compared both versions on another set of 24 cubes, six from each of four scrolls. `fastest` wrote the same files, bit for bit, and went from 3.3 to 3.0 seconds per cube (1.12 times faster). The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away. The first cube of each run is not timed ([speedups.json](benchmark/results/speedups.json)). The tables and the text here still show the older times. You can continue a run that an older version started; with `--readings 4`, its later cubes then differ by up to that 0.0005.
 
 **Other scrolls:** we also ran the untouched original tool against `fastest` on six cubes from each of four scrolls and timed the last five. `fastest` was 4.1 times faster on PHerc1447 and 4.0 times on PHerc0841, PHerc0343 and PHerc0306B ([four_scrolls.json](benchmark/results/four_scrolls.json)). We checked accuracy against ink labels on the first two only.
 
@@ -184,7 +184,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `--cube-size largest --readings 4` | **0.877** | **0.868** | 0.821 | 0.870 | 6.1 / 6.3 |
 
 - **Lines:** correlation with the official ink map of one published line each. This is agreement with another ink map.
-- **Reading: no gain shown.** In a small blind test on these two lines, an AI model gave 39 of 88 letters right from the largest cubes with four readings, 41 from 256 cubes with one reading and 56 from the official map. The difference of -2 has a 95% interval from -11 to 8.
+- **Reading: no gain shown.** In a small blind test, an AI model read the 22 letters of these two lines four times each. Of the 88 answers, 39 were right from the largest cubes with four readings, 41 from 256 cubes with one reading and 56 from the official map. The difference of -2 has a 95% interval from -11 to 8, so the test cannot show a small gain or loss.
 - **AUC:** the two benchmark strips with human labels. Against 256 cubes with one reading, the change with the largest cubes and four readings is +0.008 (-0.001 to +0.019) on PHerc1447 and +0.012 (-0.007 to +0.034) on PHerc0841. So the labels show no loss, and no clear gain either.
 - **How we chose:** six settings, with a rule written down before any result was opened. The rule picked the largest cubes with four readings. The two lines that picked it are the same lines as in the table, so expect less on other scrolls.
 - **The gain belongs to the whole setting.** A larger cube shows the ink reader more of each letter, but it also overlaps its neighbours more, and the surface model sees larger windows.
@@ -201,11 +201,11 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
     --z-range 13568 14080 --box 2304 3072 2176 2944 --speed fastest --out out/
 ```
 
-This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, the command covers whole slices. For a slice of 7,700 x 7,700 voxels, this z-range is 10,800 cubes: about 10 to 12 hours on an RTX 3070 and up to 180 GB of cube files at a time. Cubes without papyrus lower both. We have tested the command on a block of 12 cubes, not on whole slices.
+This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, the command covers whole slices. For a slice of 7,700 x 7,700 voxels, this z-range is 10,800 cubes: about 10 to 12 hours on an RTX 3070 and up to 270 GB of cube files at a time (180 GB with `--speed original`). Cubes without papyrus lower both. We have tested the command on a block of 12 cubes, not on whole slices.
 
 - Cubes are spaced 128 voxels apart, and the last one ends exactly at the end of the range. `--box Y0 Y1 X0 X1` covers only part of each slice.
 - Cubes that are all zeros are skipped. For cubes that are partly zero, it reports how many there were at the end: masked papyrus, or chunks missing on disk.
-- `out/ink.zarr` grows while the run goes on. Cube files (about 25 MB each, and 36 MB for cubes of 288) are deleted once no later cube needs them, so the disk holds two or three layers of cubes. The tool prints the expected peak at the start. `--keep-cubes` keeps them all.
+- `out/ink.zarr` grows while the run goes on. Cube files (about 25 MB each, and 36 MB for cubes of 288) are deleted once no later cube needs them, so the disk holds three or four layers of cubes (two or three with `--speed original`). The tool prints the expected peak at the start. `--keep-cubes` keeps them all.
 - To continue after a crash, run the same command again.
 - **`--umbilicus` is required.** Every cube is read on its own, so a centre that this tool estimated from several cubes is refused. The file is either `{"centre_yx": [y, x]}`, in voxels of the level being read, or villa's format, `{"control_points": [{"z": 0, "y": 3500, "x": 3500}, ...]}`, in level-0 voxels and interpolated between points. The Vesuvius Challenge publishes such files for some scans, but we found none for six of the 13 scans of the 3D Ink prize. For those six, Alexey Drobkov has published [centres placed by hand](https://github.com/AlexeyDrobkovStrikesBack/herculaneum-umbilici) (MIT). Read that project's warnings first: PHerc1218 is off by up to about 7 mm between z 7500 and 9500, and PHerc0268 has two centres side by side for part of its height. We tried only the file for PHerc1447.
 
@@ -256,7 +256,7 @@ These commands now use `--speed exact`. To compare modes, run the two strips onc
 ```bash
 $RUN benchmark/compare_modes.py --data data/ --out modes.json --figure modes.png \
     --run original=runs/original --run fast=runs/fast --run fastest=runs/fastest     # about 20 minutes, no GPU
-$RUN tests/test_fast.py     # no GPU, weights or data needed; about 1.5 minutes
+$RUN tests/test_fast.py     # no GPU, weights or data needed; about 2 minutes
 ```
 
 With `--speed original`, the two runs take about 70 minutes on a laptop RTX 5070 Ti.
