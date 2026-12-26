@@ -65,6 +65,7 @@ def load_reader(path):
     """The 2D ink reader, loaded with villa's own checkpoint loader."""
     from vesuvius.ink_detection.inference.infer import configure_single_model
 
+    torch.load(path, map_location="cpu", weights_only=True)  # raises if the file holds code, which villa's loader runs
     reader = configure_single_model(Path(path), amp_dtype="auto")
     reader.model.to(dev)
     return reader
@@ -395,6 +396,16 @@ def save_atomic(path, arrays):
     os.replace(tmp, path)
 
 
+def save_json(path, data):
+    """Write a small JSON file so that a crash leaves either the whole file or none."""
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def is_complete(path):
     """True if the checkpoint exists and every array in it can be read."""
     try:
@@ -665,7 +676,7 @@ def find_centre(args, surface_model, volume, origins):
             raise SystemExit(f"{path} was estimated from other cubes. Use a new --out folder or pass --umbilicus.")
         return centre["centre_yx"]
     centre = estimate_centre(surface_model, lambda origin: read_cube(volume, origin), origins)
-    path.write_text(json.dumps({**centre, "origins": corners}, indent=1))
+    save_json(path, {**centre, "origins": corners})
     if centre["conditioning"] > 10 or None in centre["split_half_centres"]:
         print("warning: these cubes do not pin down the scroll centre well; consider --umbilicus", flush=True)
     return centre["centre_yx"]
@@ -686,9 +697,10 @@ def check_settings(out, settings):
         changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
         if changed:
             raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
-    elif (out / "progress.json").is_file() or any((out / "cubes").glob("cube_*.npz")):
+        return
+    if (out / "progress.json").is_file() or any((out / "cubes").glob("cube_*.npz")):
         raise SystemExit(f"{out} holds a run but no settings.json. Use a new --out folder.")
-    path.write_text(json.dumps(settings, indent=1))
+    save_json(path, settings)
 
 
 def parse_args():

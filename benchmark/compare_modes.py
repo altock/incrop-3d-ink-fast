@@ -4,10 +4,11 @@
     python benchmark/compare_modes.py --data data/ --run original=runs/original --run fastest=runs/fastest \
         --out runs/modes.json --figure runs/modes.png
 
-Each run folder holds PHerc1447/ and PHerc0841/ as written by incrop_3d_ink.py. Scoring is benchmark.py's: the same
-surface points, labels, blending and block bootstrap, with paired differences between runs. It uses no GPU. The bootstrap
-resamples blocks of 256 px, about the size of a letter: smaller blocks treat parts of one letter as independent, which
-makes the intervals too narrow. Each score is also given without the cubes that touch the surface model's training data.
+Each run folder holds PHerc1447/ and PHerc0841/ as written by incrop_3d_ink.py. Surface points, labels, blending and AUC are
+benchmark.py's. The intervals are not: this script resamples blocks of 256 px, about the size of a letter, where
+benchmark.py takes 64 px. Smaller blocks treat parts of one letter as independent, which makes the intervals too narrow.
+With --block 64 --rounds 400 both give the same numbers. Differences between runs are paired. Each score is also given
+without the cubes that touch the surface model's training data. It uses no GPU.
 """
 import argparse
 import json
@@ -54,16 +55,30 @@ def cube_differences(strip, folder, reference):
     )
 
 
-def paired(images, ink, use, reference, args):
-    """AUC of every run and its difference from the reference, all from one bootstrap."""
-    result = benchmark.score(images, ink, use, ours=reference, rounds=args.rounds, side=args.block)
-    out = {}
+def score(images, ink, use, reference, side, rounds):
+    """AUC of every run and its difference from the reference, with 95% intervals from resampling blocks of `side` px.
+
+    The same bootstrap as benchmark.score, which has blocks of 64 px and sorts the pixels again in every round.
+    """
+    yy, xx = np.mgrid[0 : use.shape[0], 0 : use.shape[1]]
+    use = use & (yy % 2 == 0) & (xx % 2 == 0)
+    y, block = ink[use], (yy[use] // side) * 1000 + xx[use] // side
+    ids, inverse = np.unique(block, return_inverse=True)
+    rng = np.random.default_rng(0)
+    level = {name: np.unique(image[use], return_inverse=True)[1] for name, image in images.items()}
+    boot = {name: [] for name in images}
+    for _ in range(rounds):
+        times = np.bincount(rng.integers(0, len(ids), len(ids)), minlength=len(ids))[inverse]  # each pixel is drawn
+        for name in images:
+            on, off = np.bincount(level[name], times * y), np.bincount(level[name], times * ~y)
+            boot[name].append(float((on * (np.cumsum(off) - off / 2)).sum() / (on.sum() * off.sum())))
+    full = {name: benchmark.auc(image[use], y) for name, image in images.items()}
+    out = {name: dict(auc=round(full[name], 3), ci95=benchmark.interval(boot[name])) for name in images}
     for name in images:
-        out[name] = dict(result[name])
         if name != reference:
-            loss = result["mesh_free_minus"][name]  # reference minus this run
-            low, high = loss["ci95"]
-            out[name]["auc_minus_reference"] = dict(delta=-loss["delta"], ci95=[-high, -low])
+            low, high = benchmark.interval(np.array(boot[reference]) - np.array(boot[name]))
+            delta = -round(full[reference] - full[name], 3)
+            out[name]["auc_minus_reference"] = dict(delta=delta, ci95=[-high, -low])
     return out
 
 
@@ -120,8 +135,9 @@ def main():
         ink, area = strip.full["ink"][strip.cut], strip.full["area"][strip.cut] & strip.ok
         maps[scroll] = dict(ink=ink, area=area, ok=strip.ok, runs=images)
         scores[scroll] = {}
-        result = paired(images, ink, area, reference, args)
-        outside = paired(images, ink, area & ~benchmark.near_training(strip, windows)[1], reference, args)
+        result = score(images, ink, area, reference, args.block, args.rounds)
+        away = area & ~benchmark.near_training(strip, windows)[1]
+        outside = score(images, ink, away, reference, args.block, args.rounds)
         for name, folder in runs.items():
             entry = dict(result[name], coverage=round(float((images[name][strip.ok] > 0).mean()), 4))
             entry["outside_surface_training_cubes"] = outside[name]

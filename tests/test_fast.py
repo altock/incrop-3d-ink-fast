@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import io
 import json
+import pickle
 import sys
 import tempfile
 import unittest
@@ -16,10 +17,12 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent / folder) for folder in (".", "benchmark")]
 import incrop_3d_ink as tool  # noqa: E402  (sets thread limits first)
 
 import fast  # noqa: E402
+import benchmark  # noqa: E402
+import compare_modes  # noqa: E402
 import torch  # noqa: E402
 import vesuvius  # noqa: E402
 
@@ -452,6 +455,35 @@ class CommandLine(unittest.TestCase):
         (self.root / "grid/settings.json").unlink()
         self.refused("no settings.json", *grid, "--readings", "4", out="grid")
 
+    def test_a_crash_while_saving_settings_does_not_block_a_restart(self):
+        def torn(path, text, *args, **kwargs):
+            with open(path, "w") as f:
+                f.write(text[: len(text) // 2])
+            raise KeyboardInterrupt
+
+        cube, given = ("--origin", "0", "0", "0"), ("--umbilicus", self.umbilicus(centre_yx=[1, 2]))
+        found = dict(centre_yx=[1, 2], conditioning=1, split_half_centres=[[1, 2], [1, 2]])
+        self.main(*cube, *given, out="finished")
+        for out, centre in (("finished", given), ("new", given), ("estimated", ())):
+            with self.subTest(out), mock.patch.object(tool, "estimate_centre", lambda *a: found):
+                with (
+                    mock.patch.object(Path, "write_text", torn),
+                    mock.patch.object(tool.os, "replace", side_effect=KeyboardInterrupt),
+                    contextlib.suppress(KeyboardInterrupt),
+                ):
+                    self.main(*cube, *centre, out=out)
+                self.main(*cube, *centre, out=out)
+
+
+class Trap:
+    """A model file with this inside runs open(path, "w") when it is loaded carelessly."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __reduce__(self):
+        return open, (self.path, "w")
+
 
 class Files(unittest.TestCase):
     def setUp(self):
@@ -475,6 +507,25 @@ class Files(unittest.TestCase):
         for wrong in ({}, {"control_points": []}, {"center": [1, 2]}):
             with self.assertRaisesRegex(SystemExit, "neither"):
                 self.umbilicus(wrong, 0)
+
+    def test_a_reader_file_cannot_run_code(self):
+        torch.save(dict(model=Trap(str(self.root / "trap"))), self.root / "reader.pth")
+        with self.assertRaises(pickle.UnpicklingError):
+            tool.load_reader(self.root / "reader.pth")
+        self.assertFalse((self.root / "trap").exists())
+
+
+class CompareModes(unittest.TestCase):
+    def test_same_scores_as_the_original_benchmark(self):
+        rng = np.random.default_rng(3)
+        yy, xx = np.mgrid[:300, :500]
+        ink, use = np.sin(yy / 40) * np.cos(xx / 55) > 0.4, xx % 350 < 200
+        maps = dict(one=np.round(ink + rng.normal(size=ink.shape), 1), two=ink * rng.random(ink.shape))  # with ties
+        theirs = benchmark.score(maps, ink, use, ours="one", rounds=40)
+        ours = compare_modes.score(maps, ink, use, "one", side=64, rounds=40)
+        self.assertEqual({name: dict(auc=v["auc"], ci95=v["ci95"]) for name, v in ours.items()}, {n: theirs[n] for n in maps})
+        loss, gain = theirs["mesh_free_minus"]["two"], ours["two"]["auc_minus_reference"]
+        self.assertEqual(gain, dict(delta=-loss["delta"], ci95=[-v for v in reversed(loss["ci95"])]))
 
 
 if __name__ == "__main__":
