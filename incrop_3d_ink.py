@@ -291,7 +291,8 @@ def split_sheets_fast(band, normal, batch=64):
 
     coarse = grid[::step] + 0.5
     base = mid + coarse[:, None, None] * d_row + coarse[None, :, None] * d_col
-    reach = mid * up.abs().sum() + 2  # along `up` from the middle, the cube ends before this
+    # along `up` from the middle, the cube ends before this, unless the normals cancel out and `up` is no direction
+    reach = mid * up.abs().sum() + 2 if up.norm() > 0.99 else torch.inf
     column = torch.zeros(*base.shape[:2], n_h, device=dev)
     for part in torch.nonzero(heights.abs() <= reach)[:, 0].split(batch):
         column[..., part] = sample(band, base + heights[part][:, None, None, None] * up).permute(1, 2, 0)
@@ -627,6 +628,8 @@ class OneAtATime:
             self.pool.shutdown()  # finishes the job under way, so that a crash loses no more than it must
         if error is None:
             self.wait()
+        elif self.last and self.last.exception():
+            print(f"A background job had failed before that: {self.last.exception()!r}", file=sys.stderr, flush=True)
 
 
 class ReadAhead:
@@ -672,10 +675,10 @@ def flush_disk():
 def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False, background=False):
     """Compute the cubes one z-layer at a time and blend every chunk as soon as no later cube touches it.
 
-    Cube files are deleted once all their chunks are written, so the disk holds two or three layers of them. A rerun
-    continues where the last one stopped: progress.json is written after the chunks and before the deletions, and
-    each step reaches the disk before the next one starts. With `background`, cubes are saved and layers are blended
-    while the next cubes are computed, in the same order and with the same bytes.
+    Cube files are deleted once all their chunks are written, so the disk holds two or three layers of them, or one more
+    with `background`. A rerun continues where the last one stopped: progress.json is written after the chunks and
+    before the deletions, and each step reaches the disk before the next one starts. With `background`, cubes are saved
+    and layers are blended while the next cubes are computed, in the same order and with the same bytes.
     """
     cubes, zarr, state = out / "cubes", out / "ink.zarr", out / "progress.json"
     done = json.loads(state.read_text())["layers_done"] if state.is_file() else 0
@@ -1010,8 +1013,9 @@ def main():
     def read(origin):
         return read_cube(volume, origin, warn=not args.z_range)
 
+    todo = list(dict.fromkeys(origins))  # a repeat would be computed again while its file is still being written
     if mode:
-        read = ReadAhead(read, origins)
+        read = ReadAhead(read, todo)
 
     def compute(origin):
         """One cube, or an empty result if the crop holds no papyrus."""
@@ -1044,7 +1048,7 @@ def main():
         run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes, background=bool(mode))
     else:
         with OneAtATime(bool(mode)) as save:
-            for origin in origins:
+            for origin in todo:
                 path = cube_path(cubes, origin)
                 if not is_complete(path):
                     save(save_atomic, path, compute(origin))

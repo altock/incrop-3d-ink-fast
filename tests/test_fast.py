@@ -11,6 +11,7 @@ import pickle
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import warnings
 from pathlib import Path
@@ -276,6 +277,16 @@ class SplitSheets(unittest.TestCase):
                 for a, b in zip(expected, got, strict=True):
                     self.assertTrue(torch.equal(a, b))
 
+    def test_same_bits_without_a_direction(self):
+        """Normals that cancel out give no direction to look along. The original then returns something, and so must this."""
+        with mock.patch.multiple(tool, PATCH=64, SIDE=64, MIN_AREA=40, dev=torch.device("cpu")):
+            band = torch.zeros(64, 64, 64)
+            band[:, 30:34] = 0.9
+            surface = band, torch.zeros(3, 64, 64, 64)
+            expected, got = tool.split_sheets(*surface), tool.split_sheets_fast(*surface)
+            for a, b in zip(expected, got, strict=True):
+                self.assertTrue(torch.equal(a, b))
+
     def test_nothing_to_find(self):
         with mock.patch.multiple(tool, PATCH=64, SIDE=48, dev=torch.device("cpu")):
             empty = torch.zeros(48, 48, 48), torch.ones(3, 48, 48, 48)
@@ -315,6 +326,14 @@ class RunGridInBackground(RunGrid):
         with mock.patch.object(tool, "save_atomic", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
             self.run_grid("full", lambda o: calls.append(o) or fake_cube(o))
         self.assertLessEqual(len(calls), 2)
+
+    def test_an_error_does_not_hide_that_the_disk_is_full(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed), self.assertRaisesRegex(RuntimeError, "out of memory"):
+            with tool.OneAtATime(True) as save:
+                save(mock.Mock(side_effect=OSError("disk full")))
+                raise RuntimeError("out of memory")
+        self.assertIn("disk full", printed.getvalue())
 
 
 class ReadAhead(unittest.TestCase):
@@ -562,6 +581,13 @@ class CommandLine(unittest.TestCase):
         self.assertNotIn("warning", printed)
         self.assertTrue(files(self.root / "out/ink.zarr"))
         self.assertEqual(self.centres[128, 0, 0][0].tolist(), [100, 200])
+
+    def test_a_cube_given_twice_is_computed_once(self):
+        """Also when the file of the first is still being written as the second comes up."""
+        save, cube = tool.save_atomic, ("--origin", "0", "0", "0")
+        with mock.patch.object(tool, "save_atomic", lambda *a: time.sleep(0.3) or save(*a)):
+            printed = self.main(*cube, *cube, "--umbilicus", self.umbilicus(centre_yx=[100, 200]))
+        self.assertIn("(1 computed", printed)
 
     def test_control_points_are_level_0_voxels(self):
         points = [dict(z=0, y=0, x=400), dict(z=1024, y=1024, x=400)]
