@@ -397,6 +397,19 @@ class Readings(unittest.TestCase):
                 ink = tool.read_ink(FakeReader(biased), self.ct, *sheet, readings=readings)
                 np.testing.assert_allclose(cube["values"], tool.pack(*tool.splat(ink, *sheet))["values"], atol=1e-6)
 
+    def test_the_fast_modes_read_the_four_views_at_once(self):
+        cubes = []
+        for name, together in (("exact", 1), ("fast", 4), ("fastest", 4)):
+            sizes = []
+            reader = FakeReader(lambda x: sizes.append(len(x)) or biased(x))
+            with (
+                mock.patch.object(fast, "predict_surface", lambda *a: ()),
+                mock.patch.object(tool, "split_sheets_fast", flat_sheet),
+            ):
+                cubes.append(tool.process_cube(None, reader, self.raw, (0, 0, 0), (0, 0), fast.MODES[name], readings=4))
+            self.assertEqual((set(sizes), sum(sizes)), ({together}, 4))
+            np.testing.assert_allclose(cubes[-1]["values"], cubes[0]["values"], atol=1e-6)
+
 
 class Tune(unittest.TestCase):
     """fast.tune() on small pieces of villa's model. A renamed class or method in villa must not pass unnoticed."""

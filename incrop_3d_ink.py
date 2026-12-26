@@ -352,10 +352,10 @@ def patch_starts(length):
 
 
 @torch.inference_mode()
-def read_ink(reader, ct, points, normals, mask, on_gpu=False, readings=1):
+def read_ink(reader, ct, points, normals, mask, on_gpu=False, readings=1, together=1):
     """Ink probability for every sheet pixel. Only voxels of this cube are read; layers outside it are zero.
     With `on_gpu`, the reader's input is normalised without a trip through the CPU; the values are the same.
-    With 4 `readings`, it averages the tile as it is, mirrored each way, and mirrored both ways."""
+    With 4 `readings`, it averages the tile as it is, mirrored each way and mirrored both ways, `together` at a time."""
     from vesuvius.ink_detection.inference.infer import normalize_flat_patch, predict_with_mirror_tta
 
     mirrors = {1: (), 4: (1, 2)}[readings]  # the rows and columns of a (layer, row, column) tile
@@ -380,7 +380,7 @@ def read_ink(reader, ct, points, normals, mask, on_gpu=False, readings=1):
                     x = torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1).to(dev)
                 x = x[None, None]
                 with torch.autocast(dev.type, dtype=reader.amp_dtype or torch.float16, enabled=dev.type == "cuda"):
-                    prob = predict_with_mirror_tta(reader.model, x, tta_axes=mirrors, tta_batch_size=1)[0, 0]
+                    prob = predict_with_mirror_tta(reader.model, x, tta_axes=mirrors, tta_batch_size=together)[0, 0]
                 out[k, y0:y1, x0:x1] += (prob * window)[inner]
                 weight[k, y0:y1, x0:x1] += window[inner]
                 breathe()
@@ -428,7 +428,8 @@ def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings
     sheets = split_sheets(*surface) if mode is None else split_sheets_fast(*surface)
     if sheets is None:
         return dict(sheets=np.array(0))
-    ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None, readings=readings)
+    together = readings if mode and mode.fused else 1  # rounds differently, by up to 0.0005
+    ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None, readings=readings, together=together)
     if mode is None:
         return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
     with fast.deterministic():
