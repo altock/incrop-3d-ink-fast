@@ -10,6 +10,7 @@ import json
 import pickle
 import sys
 import tempfile
+import threading
 import unittest
 import warnings
 from pathlib import Path
@@ -148,6 +149,9 @@ class Grid(unittest.TestCase):
 
 
 class RunGrid(unittest.TestCase):
+    options = {}
+    may_be_lost = 1  # cubes that a crash may cost: the one whose file was being saved
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -166,7 +170,7 @@ class RunGrid(unittest.TestCase):
     def run_grid(self, name, compute, **options):
         out = self.root / name
         (out / "cubes").mkdir(parents=True, exist_ok=True)
-        tool.run_grid(out, self.origins, SHAPE, 8.64, compute, **options)
+        tool.run_grid(out, self.origins, SHAPE, 8.64, compute, **self.options, **options)
         return out
 
     def test_same_bytes_as_blending_at_the_end(self):
@@ -206,7 +210,7 @@ class RunGrid(unittest.TestCase):
         """Fail at the n-th rename or delete, for every n. Work that reached the disk must not be lost."""
         shape = (512, 256, 256)
         origins = tool.grid(shape, (0, 512))
-        run = functools.partial(tool.run_grid, origins=origins, shape=shape, voxel_um=8.64)
+        run = functools.partial(tool.run_grid, origins=origins, shape=shape, voxel_um=8.64, **self.options)
         whole = self.root / "small"
         (whole / "cubes").mkdir(parents=True)
         run(whole, compute=fake_cube)
@@ -233,8 +237,8 @@ class RunGrid(unittest.TestCase):
             run(out, compute=lambda o: calls.append(o) or fake_cube(o))
             with self.subTest(step=step, crashed_at=crashed):
                 self.assertTrue(files(out / "ink.zarr") == expected)
-                lost = len(calls) - len(origins)  # only a cube whose own file was being saved may be computed again
-                self.assertLessEqual(lost, int(bool(crashed) and crashed.startswith("cube_")))
+                lost = len(calls) - len(origins)
+                self.assertLessEqual(lost, self.may_be_lost * int(bool(crashed) and crashed.startswith("cube_")))
             step += 1
         self.assertGreater(step, 20)
 
@@ -247,6 +251,62 @@ class RunGrid(unittest.TestCase):
         self.run_grid("a", fake_cube)
         out = self.run_grid("a", lambda o: self.fail("computed again"))
         self.assertTrue(files(out / "ink.zarr") == self.expected)
+
+
+class RunGridInBackground(RunGrid):
+    """The same promises when files are saved and layers are blended while the next cubes are computed."""
+
+    options = dict(background=True)
+    may_be_lost = 2  # the one being saved, and the one computed meanwhile
+
+    def test_does_not_wait_for_the_disk(self):
+        """The second cube is computed while the file of the first is still being written."""
+        second, saved_while_waiting = threading.Event(), []
+        save = tool.save_atomic
+
+        def slow_save(path, arrays):
+            saved_while_waiting.append(second.wait(5))
+            save(path, arrays)
+
+        def compute(origin):
+            if origin == self.origins[1]:
+                second.set()
+            return fake_cube(origin)
+
+        with mock.patch.object(tool, "save_atomic", slow_save):
+            out = self.run_grid("slow", compute)
+        self.assertTrue(all(saved_while_waiting))
+        self.assertTrue(files(out / "ink.zarr") == self.expected)
+
+    def test_a_full_disk_stops_the_run(self):
+        calls = []
+        with mock.patch.object(tool, "save_atomic", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            self.run_grid("full", lambda o: calls.append(o) or fake_cube(o))
+        self.assertLessEqual(len(calls), 2)
+
+
+class ReadAhead(unittest.TestCase):
+    ORIGINS = [(0, 0, k) for k in range(4)]
+
+    def test_reads_the_next_cube_while_this_one_is_in_use(self):
+        started = {o: threading.Event() for o in self.ORIGINS}
+        read = tool.ReadAhead(lambda o: started[o].set() or list(o), self.ORIGINS)
+        for i, origin in enumerate(self.ORIGINS):
+            self.assertEqual(read(origin), list(origin))
+            if i + 1 < len(self.ORIGINS):
+                self.assertTrue(started[self.ORIGINS[i + 1]].wait(5))
+
+    def test_skipped_cubes_and_errors(self):
+        def one(origin):
+            if origin == self.ORIGINS[3]:
+                raise ValueError("unreadable")
+            return list(origin)
+
+        read = tool.ReadAhead(one, self.ORIGINS)
+        self.assertEqual(read(self.ORIGINS[0]), [0, 0, 0])
+        self.assertEqual(read(self.ORIGINS[2]), [0, 0, 2])  # a restart skips finished cubes
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            read(self.ORIGINS[3])
 
 
 @dataclasses.dataclass(frozen=True)

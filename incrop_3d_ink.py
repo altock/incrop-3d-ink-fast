@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numba as nb
@@ -522,6 +523,56 @@ def write_zarr(folder, cube_folder, origins, shape, voxel_um):
     write_chunks(folder, cube_folder, chunk_users(origins))
 
 
+# ---------------------------------------------------------------- disk work beside the GPU
+
+
+class OneAtATime:
+    """Runs jobs in order: on a thread of its own if `background`, or at once. At most one job is under way.
+
+    An error in a job is raised by the next call, by wait(), or at the end of the `with` block.
+    """
+
+    def __init__(self, background):
+        self.pool = ThreadPoolExecutor(1) if background else None
+        self.last = None
+
+    def __call__(self, job, *args):
+        self.wait()
+        if self.pool:
+            self.last = self.pool.submit(job, *args)
+        else:
+            job(*args)
+
+    def wait(self):
+        last, self.last = self.last, None
+        if last:
+            last.result()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, error, *_):
+        if self.pool:
+            self.pool.shutdown()  # finishes the job under way, so that a crash loses no more than it must
+        if error is None:
+            self.wait()
+
+
+class ReadAhead:
+    """Reads cubes in the order of `origins`. While one is in use, a thread already reads the next."""
+
+    def __init__(self, read, origins):
+        self.read, self.following = read, dict(zip(origins, origins[1:]))
+        self.pool, self.waiting = ThreadPoolExecutor(1), {}
+
+    def __call__(self, origin):
+        ahead = self.waiting.pop(origin, None)
+        raw = ahead.result() if ahead else self.read(origin)
+        following = self.following.get(origin)
+        self.waiting = {following: self.pool.submit(self.read, following)} if following else {}
+        return raw
+
+
 # ---------------------------------------------------------------- a whole z-range
 
 
@@ -547,12 +598,13 @@ def flush_disk():
     getattr(os, "sync", lambda: None)()
 
 
-def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
+def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False, background=False):
     """Compute the cubes one z-layer at a time and blend every chunk as soon as no later cube touches it.
 
     Cube files are deleted once all their chunks are written, so the disk holds two or three layers of them. A rerun
     continues where the last one stopped: progress.json is written after the chunks and before the deletions, and
-    each step reaches the disk before the next one starts.
+    each step reaches the disk before the next one starts. With `background`, cubes are saved and layers are blended
+    while the next cubes are computed, in the same order and with the same bytes.
     """
     cubes, zarr, state = out / "cubes", out / "ink.zarr", out / "progress.json"
     done = json.loads(state.read_text())["layers_done"] if state.is_file() else 0
@@ -572,18 +624,17 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
     change, index = [0] * (len(layers) + 1), {z: i for i, z in enumerate(layers)}
     for origin, last in last_chunk.items():
         change[index[origin[0]]] += 1
-        change[index[last] + 1] -= 1
+        change[min(index[last] + 1 + background, len(layers))] -= 1  # in the background, one layer longer
     most = len(origins) if keep_cubes else max(itertools.accumulate(change))
     print(
         f"{len(origins)} cubes in {len(layers)} layers. At most {most} cube files at a time: up to {most * 0.025 * (SIDE / 256) ** 3:.1f} "
         f"GB, {shutil.disk_usage(out).free / 1e9:.0f} GB free",
         flush=True,
     )
-    for i, z in enumerate(layers):
+
+    def finish(i, z):
+        """Blend the chunks that no later layer touches, note the layer as done, and delete what nothing needs."""
         if i >= done:
-            for origin in by_layer[z]:
-                if not is_complete(cube_path(cubes, origin)):
-                    save_atomic(cube_path(cubes, origin), compute(origin))
             write_chunks(zarr, cubes, {c: near for c, near in users.items() if last_layer[c] == z})
             flush_disk()
             tmp = state.with_suffix(".tmp")
@@ -594,6 +645,14 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
         if not keep_cubes:
             for origin in (o for o, last in last_chunk.items() if last == z):
                 cube_path(cubes, origin).unlink(missing_ok=True)
+
+    with OneAtATime(background) as save, OneAtATime(background) as blend:
+        for i, z in enumerate(layers):
+            for origin in by_layer[z] if i >= done else ():
+                if not is_complete(cube_path(cubes, origin)):
+                    save(save_atomic, cube_path(cubes, origin), compute(origin))
+            save.wait()
+            blend(finish, i, z)
 
 
 # ---------------------------------------------------------------- command line
@@ -877,10 +936,16 @@ def main():
     start, checked = time.time(), 0.0
     count = dict(computed=0, empty=0, partly_empty=0)
 
+    def read(origin):
+        return read_cube(volume, origin, warn=not args.z_range)
+
+    if mode:
+        read = ReadAhead(read, origins)
+
     def compute(origin):
         """One cube, or an empty result if the crop holds no papyrus."""
         nonlocal checked
-        raw = read_cube(volume, origin, warn=not args.z_range)
+        raw = read(origin)
         empty = empty_octants(raw)
         if mode and empty == 8:
             count["empty"] += 1
@@ -905,12 +970,13 @@ def main():
         return result
 
     if args.z_range:
-        run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes)
+        run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes, background=bool(mode))
     else:
-        for origin in origins:
-            path = cube_path(cubes, origin)
-            if not is_complete(path):
-                save_atomic(path, compute(origin))
+        with OneAtATime(bool(mode)) as save:
+            for origin in origins:
+                path = cube_path(cubes, origin)
+                if not is_complete(path):
+                    save(save_atomic, path, compute(origin))
     seconds = time.time() - start
     tally = f"{count['computed']} computed, {count['empty']} empty"
     print(f"{len(origins)} cubes done in {seconds:.0f} s ({tally})", flush=True)
