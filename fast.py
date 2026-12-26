@@ -115,6 +115,14 @@ def tune(model, mode):
     return model
 
 
+def compile_models(surface_model, reader):
+    """Let PyTorch compile both models. The first cube then takes longer, and values are rounded differently."""
+    backbone = surface_model.backbone  # villa calls its forward_features(), which Module.compile() would leave as it is
+    backbone.forward_features = torch.compile(backbone.forward_features, dynamic=False)
+    surface_model.decoder.compile(dynamic=False)
+    reader.model.compile(dynamic=False)
+
+
 @torch.inference_mode()
 def predict_surface(model, ct, to_centre, mode):
     """Recto surface probability and unit normal of one cube, with every window kept on the GPU."""

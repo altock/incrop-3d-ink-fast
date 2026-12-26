@@ -472,6 +472,45 @@ class Tune(unittest.TestCase):
         torch.testing.assert_close(wide[1:-1], trained)  # the same positions, plus one token on each side
 
 
+class Compile(unittest.TestCase):
+    """fast.compile_models() on villa's own forward pass with small parts in it, and a small reader."""
+
+    def test_every_part_is_compiled_and_gives_the_same(self):
+        from torch._dynamo.utils import counters
+        from vesuvius.neural_tracing.winding_models.atlas_winding.atlas_mini_h import AtlasMiniH
+
+        class Backbone(torch.nn.Module):
+            def forward_features(self, x):
+                tokens = torch.nn.functional.avg_pool3d(x, 8).flatten(2).transpose(1, 2)
+                return dict(x_norm_patchtokens=tokens.expand(-1, -1, 480) * 2, embed_skips=[x, x + 1, x + 2, x + 3])
+
+        class Decoder(torch.nn.Module):
+            def forward(self, ct, tokens, skips):
+                return ct * tokens.mean() + skips[2], torch.cat([ct, skips[0], skips[1]], 1)
+
+        class Surface(AtlasMiniH):
+            def __init__(self):
+                torch.nn.Module.__init__(self)
+                self.backbone, self.decoder = Backbone(), Decoder()
+
+        class Reader(torch.nn.Module):
+            def forward(self, x):
+                return x.mean(2) * 2
+
+        surface, reader = Surface(), mock.Mock(model=Reader())
+        ct, tile = torch.rand(1, 16, 16, 16), torch.rand(1, 1, 5, 8, 8)
+        with torch.inference_mode():
+            before = *surface(ct), reader.model(tile)
+            with mock.patch.object(torch, "compile", functools.partial(torch.compile, backend="eager")):  # no C++ compiler
+                fast.compile_models(surface, reader)
+            for run, graphs in ((lambda: surface(ct), 2), (lambda: (reader.model(tile),), 1)):
+                counters.clear()
+                after = run()
+                self.assertEqual(counters["stats"]["unique_graphs"], graphs)
+                for a, b in zip(before if graphs == 2 else before[2:], after):
+                    self.assertTrue(torch.equal(a, b))
+
+
 class CubeSize(unittest.TestCase):
     """--cube-size largest: the largest cube within the 2.5 mm of the 3D Ink prize."""
 
@@ -651,6 +690,21 @@ class CommandLine(unittest.TestCase):
         self.refused("cube", *cube, "--speed", "fastest", "--voxel-um", "8.64", out="c")
         self.refused("leaves the volume", "--origin", "0", "0", "240", "--umbilicus", centre, *large, "--voxel-um", "8.64", out="e")
         self.main("--z-range", "0", "512", "--umbilicus", centre, *large, "--voxel-um", "8.64", out="f")
+
+    def test_compile(self):
+        cube = ("--origin", "0", "0", "0", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
+        self.enterContext(mock.patch.dict(fast.MODES, fastest=fast.MODES["fastest"]._replace(fused=False, rope_tokens=None)))
+        compiled = self.enterContext(mock.patch.object(fast, "compile_models"))
+        self.main(*cube, "--speed", "fastest")
+        compiled.assert_not_called()  # unless asked
+        settings = json.loads((self.root / "out/settings.json").read_text())
+        self.assertIs(settings.pop("compile"), False)
+        (self.root / "out/settings.json").write_text(json.dumps(settings))
+        self.main(*cube, "--speed", "fastest")  # a folder from before this option stays valid
+        self.refused("compile", *cube, "--speed", "fastest", "--compile")
+        self.refused("fastest", *cube, "--compile", out="b")
+        self.main(*cube, "--speed", "fastest", "--compile", out="c")
+        compiled.assert_called_once()
 
     def test_other_settings_need_another_folder(self):
         one, two = self.umbilicus(centre_yx=[1, 2]), self.umbilicus(centre_yx=[1, 3])

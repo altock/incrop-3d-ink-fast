@@ -844,7 +844,7 @@ def check_settings(out, settings):
     path = out / "settings.json"
     settings = json.loads(json.dumps(settings))
     if path.is_file():
-        before = {"cube": 256, **json.loads(path.read_text())}  # folders from before --cube-size do not name it
+        before = {"cube": 256, "compile": False, **json.loads(path.read_text())}  # older folders do not name these
         changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
         if changed:
             raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
@@ -892,6 +892,11 @@ def parse_args():
         default="256",
         help="largest: the largest cube within 2.5 mm, 288 voxels at 8.64 um. Needs --speed fastest and --voxel-um",
     )
+    p.add_argument(
+        "--compile",
+        action="store_true",
+        help="compile the models: a slower first cube, then faster. Output differs a little. Needs --speed fastest",
+    )
     p.add_argument("--out", type=Path, required=True, help="output folder; finished cubes found there are skipped")
     p.add_argument(
         "--umbilicus",
@@ -922,6 +927,8 @@ def parse_args():
         raise SystemExit("--cube-size largest needs the scan's voxel size: give --voxel-um")
     if args.cube_size == "largest" and args.speed != "fastest":
         raise SystemExit("--cube-size largest goes with --speed fastest")
+    if args.compile and args.speed != "fastest":
+        raise SystemExit("--compile goes with --speed fastest")
     args.voxel_um = args.voxel_um or 8.64
     missing = [str(f) for f in (args.reader, args.surface, args.backbone) if not f.is_file()]
     if missing:
@@ -1000,12 +1007,15 @@ def main():
             z_range=args.z_range,
             box=args.box,
             cube=SIDE,
+            compile=args.compile,
             centre=used.get("centre_yx") or used["control_points"],
             weights={f: sha256(getattr(args, f)) for f in ("reader", "surface", "backbone")},
         ),
     )
     if mode:
         fast.tune(surface_model, mode)  # after the centre, which every mode estimates in the original way
+    if args.compile:
+        fast.compile_models(surface_model, reader)
 
     start, checked = time.time(), 0.0
     count = dict(computed=0, empty=0, partly_empty=0)
