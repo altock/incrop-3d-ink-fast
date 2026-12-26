@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mesh-free 3D ink detection inside small CT crops of Herculaneum scrolls (8-9.4 um scans).
 
-Each 256^3 cube is handled on its own:
+Each cube, 256^3 or up to 2.5 mm, is handled on its own:
   CT -> recto surface and normals (atlas-mini-h-allowed) -> separate sheets -> flatten 17 layers
      -> 2D ink reader (reader-v3) -> write the ink back onto the recto side of each sheet in 3D.
 No mesh or segmentation is read. The only thing shared between cubes is the scroll centre (umbilicus), which is
