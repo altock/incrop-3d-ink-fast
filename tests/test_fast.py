@@ -253,6 +253,38 @@ class RunGrid(unittest.TestCase):
         self.assertTrue(files(out / "ink.zarr") == self.expected)
 
 
+class SplitSheets(unittest.TestCase):
+    """The faster way to split the surface into sheets gives the same bits as the original."""
+
+    def sheets(self, tilt, spacing, side, holes=0.02):
+        z, y, x = np.indices((side,) * 3).astype(np.float32)
+        n = (np.array(tilt) / np.linalg.norm(tilt)).astype(np.float32)
+        height = z * n[0] + y * n[1] + x * n[2] + 3 * np.sin(z / 30) - side / 2 * n.sum()
+        band = np.zeros((side,) * 3, np.float32)
+        for k, middle in enumerate(np.arange(-0.9 * side, 0.9 * side, spacing)):
+            there = np.random.default_rng(k).random(band.shape) >= holes
+            band = np.maximum(band, np.exp(-(((height - middle) / 1.5) ** 2)) * there)
+        return torch.from_numpy(band).float(), torch.from_numpy(np.broadcast_to(n[:, None, None, None], (3, *band.shape)).copy())
+
+    def test_same_bits(self):
+        # a smaller sheet image than the tool's 384 keeps the original quick; one case has sheets that leave the cube
+        for patch, side, tilt, spacing in ((96, 64, (0.1, 0.95, 0.3), 17), (64, 96, (0.6, 0.6, -0.5), 11), (96, 72, (0.05, -0.2, 0.97), 7)):
+            with self.subTest(tilt=tilt), mock.patch.multiple(tool, PATCH=patch, SIDE=side, MIN_AREA=200, dev=torch.device("cpu")):
+                surface = self.sheets(tilt, spacing, side)
+                expected, got = tool.split_sheets(*surface), tool.split_sheets_fast(*surface)
+                self.assertGreater(len(expected[0]), 2)
+                for a, b in zip(expected, got, strict=True):
+                    self.assertTrue(torch.equal(a, b))
+
+    def test_nothing_to_find(self):
+        with mock.patch.multiple(tool, PATCH=64, SIDE=48, dev=torch.device("cpu")):
+            empty = torch.zeros(48, 48, 48), torch.ones(3, 48, 48, 48)
+            self.assertIsNone(tool.split_sheets_fast(*empty))
+            small = self.sheets((0.1, 0.95, 0.3), 17, 48)
+            self.assertIsNone(tool.split_sheets(*small))  # every sheet is under MIN_AREA
+            self.assertIsNone(tool.split_sheets_fast(*small))
+
+
 class RunGridInBackground(RunGrid):
     """The same promises when files are saved and layers are blended while the next cubes are computed."""
 

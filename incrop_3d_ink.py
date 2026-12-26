@@ -271,6 +271,76 @@ def split_sheets(band, normal):
     return (torch.stack(points), torch.stack(normals), torch.stack(masks)) if points else None
 
 
+@torch.inference_mode()
+def split_sheets_fast(band, normal, batch=64):
+    """split_sheets with the same arithmetic in fewer steps: the same bits, sooner.
+
+    Heights are sampled `batch` at a time, and only where the columns can meet the cube. Every sheet's columns are
+    looked up in one sorted list instead of a search through all heights per sheet.
+    """
+    if not (band > BAND).any():
+        return None
+    up = F.normalize(normal[:, band > BAND].mean(1), dim=0)
+    z = torch.tensor([1.0, 0, 0], device=dev)
+    d_row = F.normalize(z - (z @ up) * up, dim=0)
+    d_col = torch.linalg.cross(d_row.flip(0), -up.flip(0)).flip(0)
+    grid = torch.from_numpy(np.arange(PATCH) - (PATCH - 1) / 2).float().to(dev)
+    mid, step = (SIDE - 1) / 2, 2
+    heights = torch.arange(-200.0, 201.0, device=dev)
+    n_h = len(heights)
+
+    coarse = grid[::step] + 0.5
+    base = mid + coarse[:, None, None] * d_row + coarse[None, :, None] * d_col
+    reach = mid * up.abs().sum() + 2  # along `up` from the middle, the cube ends before this
+    column = torch.zeros(*base.shape[:2], n_h, device=dev)
+    for part in torch.nonzero(heights.abs() <= reach)[:, 0].split(batch):
+        column[..., part] = sample(band, base + heights[part][:, None, None, None] * up).permute(1, 2, 0)
+    column = F.avg_pool1d(column.reshape(-1, 1, n_h), 3, 1, 1).reshape(column.shape)
+    highest = F.max_pool1d(column.reshape(-1, 1, n_h), 7, 1, 3).reshape(column.shape)
+    is_peak = (column == highest) & (column > BAND * 0.8)
+    is_peak[..., [0, -1]] = False
+    value, idx = torch.topk(column * is_peak, 24, dim=-1)
+    before = torch.gather(column, -1, (idx - 1).clamp(min=0))
+    after = torch.gather(column, -1, (idx + 1).clamp(max=n_h - 1))
+    offset = (0.5 * (before - after) / (before - 2 * value + after).clamp(max=-1e-6)).clamp(-0.5, 0.5)
+    height = heights[idx] + offset
+
+    local = sample(normal, base[:, :, None] + height[..., None] * up)
+    along = (local * up[:, None, None, None]).sum(0).clamp(min=0.2)
+    slope_r = -(local * d_row[:, None, None, None]).sum(0) / along
+    slope_c = -(local * d_col[:, None, None, None]).sum(0) / along
+    arrays = [t.cpu().numpy().astype(np.float32) for t in (height, value, slope_r, slope_c)]
+    label, count = link(*arrays, (value > 0).sum(-1).cpu().numpy(), float(step), LINK)
+    height = height.cpu().numpy()
+
+    r, c, k = np.nonzero(label >= 0)
+    sheet = label[r, c, k]
+    sizes = np.bincount(sheet, minlength=count)
+    kept = np.flatnonzero(sizes * step * step >= MIN_AREA)
+    if not len(kept):
+        return None
+    members = np.split(np.argsort(sheet, kind="stable"), np.cumsum(sizes)[:-1])
+    smooth, filled = (np.empty((len(kept), 1, *label.shape[:2]), np.float32) for _ in range(2))
+    for i, s in enumerate(kept):
+        at = r[members[s]], c[members[s]]
+        found, h = np.zeros(label.shape[:2], bool), np.zeros(label.shape[:2], height.dtype)
+        found[at], h[at] = True, height[(*at, k[members[s]])]
+        weight = ndi.gaussian_filter(found.astype(np.float32), 2)
+        smooth[i, 0] = ndi.gaussian_filter(h * found, 2) / np.maximum(weight, 1e-3)
+        filled[i, 0] = ndi.binary_closing(np.pad(found, 4), iterations=3)[4:-4, 4:-4] & (weight > 0.15)
+
+    points, normals, masks = [], [], []
+    for s, m in zip(torch.from_numpy(smooth).to(dev), torch.from_numpy(filled).to(dev)):
+        s = F.interpolate(s[None], size=(PATCH, PATCH), mode="bilinear", align_corners=False)[0, 0]
+        m = F.interpolate(m[None], size=(PATCH, PATCH), mode="nearest")[0, 0] > 0
+        g_row, g_col = torch.gradient(s, dim=0)[0], torch.gradient(s, dim=1)[0]
+        pts = mid + grid[:, None, None] * d_row + grid[None, :, None] * d_col + s[..., None] * up
+        points.append(pts)
+        normals.append(F.normalize(up - g_row[..., None] * d_row - g_col[..., None] * d_col, dim=-1))
+        masks.append(m & ((pts >= 0) & (pts <= SIDE - 1)).all(-1))
+    return torch.stack(points), torch.stack(normals), torch.stack(masks)
+
+
 # ---------------------------------------------------------------- ink
 
 
@@ -355,7 +425,7 @@ def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings
         surface = predict_surface(surface_model, ct, to_centre)
     else:
         surface = fast.predict_surface(surface_model, ct, to_centre, mode)
-    sheets = split_sheets(*surface)
+    sheets = split_sheets(*surface) if mode is None else split_sheets_fast(*surface)
     if sheets is None:
         return dict(sheets=np.array(0))
     ink = read_ink(reader, ct, *sheets, on_gpu=mode is not None, readings=readings)
