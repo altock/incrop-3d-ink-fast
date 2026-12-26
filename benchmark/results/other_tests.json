@@ -1,7 +1,7 @@
 {
  "note": "Tests outside the benchmark of this repository, December 24 to 26, 2026, RTX 3070. 'fastest' is --speed fastest; 'largest' adds --cube-size largest; 'largest four' adds --readings 4.",
  "other_tool": {
-  "note": "vesuvius-3d-ink by Yupeng Tang (https://github.com/yupengtang/vesuvius-3d-ink) at ed4f05e with the settings of its author, but with reader-v3 instead of its default reader argus-v3, on cubes of 256 voxels at the same corners as this tool. PHerc0343 and PHerc0306B: correlation with the published ink map of one line, which the same reader made on a mesh. PHerc1447 and PHerc0841: AUC on the two benchmark strips. Its author chose the settings on labels of these two strips; the setting 'largest four' was picked on the two lines. 95% intervals from blocks of 256 px. seconds_per_cube: median in our own wrapper, without reading the scan and without saving. The times of this tool include both.",
+  "note": "vesuvius-3d-ink by Yupeng Tang (https://github.com/yupengtang/vesuvius-3d-ink) at ed4f05e with the settings of its author, but with reader-v3 instead of its default reader argus-v3, on its own cube size of 256 voxels, at the same cube corners as this tool. PHerc0343 and PHerc0306B: correlation with the published ink map of one line, which the same reader made on a mesh. PHerc1447 and PHerc0841: AUC on the two benchmark strips. Its author chose the settings on labels of these two strips; the setting 'largest four' was picked on the two lines. 95% intervals from blocks of 256 px. seconds_per_cube: median in our own wrapper, without reading the scan and without saving. The times of this tool include both.",
   "PHerc0343": {
    "score": {
     "vesuvius-3d-ink": 0.9422,
@@ -68,7 +68,7 @@
   }
  },
  "letters_34": {
-  "note": "Mean AUC on 34 letters of PHerc0841 (z 8448 to 12432) from the data set herculaneum-strips by GreenTomato5 (Hugging Face, MIT) at b0321ee. Its ink labels are mostly an ink model's prediction cut at a threshold, so this is not a check against ink marked by hand. The letters and the score were fixed before any ink was computed; the comparison with 'fastest' was added later. The interval resamples letters. The scroll centre came from the surface of the data set.",
+  "note": "Mean AUC on 34 letters of PHerc0841 (at z 8500 to 12106, read from cubes at z 8448 to 12168) from the data set herculaneum-strips by GreenTomato5 (Hugging Face, MIT) at b0321ee. Its ink labels are mostly an ink model's prediction cut at a threshold, so this is not a check against ink marked by hand. The letters and the score were fixed before any ink was computed; the comparison with 'fastest' was added later. The interval resamples letters. The scroll centre came from the surface of the data set.",
   "fastest": 0.8334,
   "largest four": 0.8433,
   "largest four minus fastest": {
@@ -89,6 +89,9 @@
    "longest run of right letters": {
     "fastest": 5,
     "published map": 7
+   },
+   "by_chance": {
+    "fastest": 7.8
    }
   },
   "round 2": {
