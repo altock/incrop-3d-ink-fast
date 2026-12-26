@@ -17,6 +17,8 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 
 Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube. They leave out the first cube of each run, loading the models, and the final blending into one Zarr. Larger cubes were timed separately: see [Larger cubes](#larger-cubes).
 
+**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. On 24 other cubes, six from each of four scrolls, `fastest` went from 3.3 to 3.0 seconds per cube (1.12 times faster) and wrote the same files, bit for bit. The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away ([speedups.json](benchmark/results/speedups.json)). The tables and the text here still show the older times.
+
 **Other scrolls:** we also ran the untouched original tool against `fastest` on six cubes from each of four scrolls and timed the last five. `fastest` was 4.1 times faster on PHerc1447 and 4.0 times on PHerc0841, PHerc0343 and PHerc0306B ([four_scrolls.json](benchmark/results/four_scrolls.json)). We checked accuracy against ink labels on the first two only.
 
 **Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds. The final blending is the same step in every mode. On the slow disk it took 270 seconds, so that job as it ran was 2.6 times faster than the original on a normal disk. On a normal disk, the blending took 56 seconds in another run of `fastest`, which would make the whole job about 3.2 times faster.
@@ -115,7 +117,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 |---|---|
 | `out/ink.zarr` | OME-Zarr in scan coordinates, uint8. 0 = no sheet, 1-255 = ink probability |
 | `out/umbilicus.json` | Estimated scroll centre and its quality checks |
-| `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most one cube |
+| `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most two cubes |
 
 - **A z-range:** see [Cover a z-range](#cover-a-z-range).
 - **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`. An estimate from many cubes does not fit the rule of the 3D Ink prize that each cube is read on its own: use `--umbilicus` there too.
@@ -153,6 +155,7 @@ So we measured no loss of accuracy with `fastest` on these strips, but its outpu
 - **Why the windows can grow:** the surface model scales its position code to the window size. `fastest` keeps the spacing the model was trained with, so a larger window looks like more of the same papyrus and not like a zoomed-out view.
 - **Pauses:** the original sleeps 40 ms after every third window and 250 ms after every cube to protect the display driver of a shared GPU. Part of the gain of `exact` is leaving these out. If your display stutters, use `--speed original`.
 - `fast` and `fastest` need CUDA, and villa's fused kernels need an RTX 30 card or later. On older cards the tool warns and uses plain kernels. `original` and `exact` also run on the CPU.
+- **Background work:** in every mode except `original`, the tool reads the next cube and saves the last one while the GPU works. If the computer stops, you lose at most two cubes: the one being saved and the one being computed.
 - One output folder holds one mode. The tool refuses to mix them.
 
 **`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. What we measured with `--speed fastest`:
@@ -233,7 +236,7 @@ Install tip: install the CPU builds of torch and torchvision together, for examp
 4. **Read:** 17 layers around each sheet go to [reader-v3](https://github.com/DomRusso2/reader-v3). Layers outside the cube are zero.
 5. **Write back:** ink goes onto a thin slab on the recto side, so it does not bleed onto the next sheet.
 
-The original settings were fixed before any score was seen. Windows run one at a time: batching was about 13% faster but changed some ink values by up to 0.76.
+The original settings were fixed before any score was seen. Surface windows run one at a time: batching them was about 13% faster but changed some ink values by up to 0.76.
 
 ## Reproduce
 
