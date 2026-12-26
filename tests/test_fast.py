@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import io
 import json
+import os
 import pickle
 import shutil
 import subprocess
@@ -575,8 +576,10 @@ class CubeSize(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for name in ("incrop_3d_ink.py", "fast.py", "fetch_weights.py"):
                 shutil.copy(Path(tool.__file__).parent / name, folder)
+            env = {k: v for k, v in os.environ.items() if k != "NUMBA_CACHE_DIR"}  # look where Numba saves by default
             for code in (save, load):
-                run = subprocess.run([sys.executable, "-c", code, str(Path(folder) / "incrop_3d_ink.py")], cwd=folder, capture_output=True, text=True)
+                command = [sys.executable, "-c", code, str(Path(folder) / "incrop_3d_ink.py")]
+                run = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(list(Path(folder).glob("__pycache__/*.nbc")), "Numba saved nothing, so this tests nothing")
         self.assertEqual(run.stdout.split(), ["288", "288"])

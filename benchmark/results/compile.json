@@ -1,0 +1,203 @@
+{
+ "note": "--speed fastest with and without --compile, RTX 3070, 2026-12-25 and 26. auc, change: all 367 cubes of the two benchmark strips against human labels, 95% intervals from blocks of 256 px. cubes: how the cubes of 'fastest compiled' differ from 'fastest' (compare_modes.py). seconds: gaps between finished cube files on six cubes from each of four scrolls, so the first cube of each run is left out. A search through a log file ran during part of the PHerc1447 runs.",
+ "auc": {
+  "PHerc1447": {
+   "fastest": 0.8123552019412601,
+   "largest four": 0.8207208649186833,
+   "fastest compiled": 0.8128113916318912,
+   "largest four compiled": 0.8209580267364289
+  },
+  "PHerc0841": {
+   "fastest": 0.8577281058009016,
+   "largest four": 0.8696190416099959,
+   "fastest compiled": 0.856962142074767,
+   "largest four compiled": 0.8682941352513773
+  }
+ },
+ "change": {
+  "PHerc1447": {
+   "fastest compiled": {
+    "change": 0.0004561896906311036,
+    "ci95": [
+     -0.0001548808678066088,
+     0.0011083819009353123
+    ]
+   },
+   "largest four compiled": {
+    "change": 0.0002371618177455792,
+    "ci95": [
+     -0.0006730248691492913,
+     0.001370192345355289
+    ]
+   }
+  },
+  "PHerc0841": {
+   "fastest compiled": {
+    "change": -0.0007659637261346885,
+    "ci95": [
+     -0.003059586022930569,
+     0.0014075778131283382
+    ]
+   },
+   "largest four compiled": {
+    "change": -0.0013249063586185938,
+    "ci95": [
+     -0.003791047810922335,
+     0.00019124014277623855
+    ]
+   }
+  }
+ },
+ "cubes": {
+  "PHerc1447": {
+   "cubes": 148,
+   "identical_cubes": 0,
+   "same_sheet_count": 125,
+   "voxels_in_both": 0.9924,
+   "correlation": 0.9935,
+   "median_change": 0.0,
+   "change_95th_percentile": 0.007
+  },
+  "PHerc0841": {
+   "cubes": 219,
+   "identical_cubes": 0,
+   "same_sheet_count": 129,
+   "voxels_in_both": 0.9678,
+   "correlation": 0.9851,
+   "median_change": 0.001,
+   "change_95th_percentile": 0.023
+  }
+ },
+ "seconds": {
+  "fastest": {
+   "PHerc1447": [
+    3.0,
+    3.064,
+    3.24,
+    3.1,
+    2.864
+   ],
+   "PHerc0841": [
+    2.992,
+    3.368,
+    3.304,
+    3.22,
+    3.396
+   ],
+   "PHerc0343": [
+    3.088,
+    2.912,
+    2.792,
+    3.296,
+    2.964
+   ],
+   "PHerc0306B": [
+    2.644,
+    2.9,
+    2.968,
+    3.4,
+    2.692
+   ]
+  },
+  "fastest compiled": {
+   "PHerc1447": [
+    2.504,
+    2.512,
+    2.632,
+    2.52,
+    2.356
+   ],
+   "PHerc0841": [
+    2.56,
+    2.832,
+    2.74,
+    2.748,
+    2.892
+   ],
+   "PHerc0343": [
+    2.624,
+    2.476,
+    2.356,
+    2.808,
+    2.572
+   ],
+   "PHerc0306B": [
+    2.264,
+    2.528,
+    2.452,
+    2.856,
+    2.284
+   ]
+  },
+  "largest four": {
+   "PHerc1447": [
+    5.284,
+    5.416,
+    5.692,
+    5.228,
+    4.896
+   ],
+   "PHerc0841": [
+    4.556,
+    5.236,
+    5.296,
+    4.916,
+    5.192
+   ],
+   "PHerc0343": [
+    5.592,
+    5.284,
+    4.988,
+    5.968,
+    5.384
+   ],
+   "PHerc0306B": [
+    5.012,
+    5.272,
+    5.432,
+    6.608,
+    4.584
+   ]
+  },
+  "largest four compiled": {
+   "PHerc1447": [
+    4.304,
+    4.412,
+    4.688,
+    4.372,
+    4.044
+   ],
+   "PHerc0841": [
+    3.688,
+    4.172,
+    4.292,
+    4.032,
+    4.34
+   ],
+   "PHerc0343": [
+    4.596,
+    4.336,
+    4.212,
+    4.868,
+    4.396
+   ],
+   "PHerc0306B": [
+    4.156,
+    4.264,
+    4.48,
+    5.148,
+    3.752
+   ]
+  }
+ },
+ "median_seconds": {
+  "fastest": 3.03,
+  "fastest compiled": 2.54,
+  "largest four": 5.28,
+  "largest four compiled": 4.32
+ },
+ "times_faster_median_of_ratios": {
+  "fastest": 1.18,
+  "largest four": 1.22
+ }
+}
