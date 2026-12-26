@@ -47,9 +47,23 @@ AUC for telling inked from blank papyrus (0.5 = chance). Every method gets the s
 | **This tool, no mesh** | **0.81** [0.78, 0.84] | **0.86** [0.82, 0.89] |
 | Same 2D reader on the published mesh, same cubes | 0.81 [0.78, 0.84] | 0.88 [0.84, 0.92] |
 
-Brackets are 95% intervals. Against the best public 3D result on each strip, the gain is +0.27 [0.23, 0.30] on PHerc1447 and +0.28 [0.21, 0.36] on PHerc0841.
+Brackets are 95% intervals. Against the best public 3D result when the original was released (December 13, 2026), the gain was +0.27 [0.23, 0.30] on PHerc1447 and +0.28 [0.21, 0.36] on PHerc0841. A newer tool does better: see [Compared with vesuvius-3d-ink](#compared-with-vesuvius-3d-ink).
 
 stos was trained on 2.4 um scans, so 8-9 um input is outside its intended range. Lift9 v11a is a fine-tune made for this resolution.
+
+### Compared with vesuvius-3d-ink
+
+[vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink) by Yupeng Tang, first released on December 23, 2026, also finds ink without a mesh, and it needs no surface model. In our test it is faster and more accurate than this tool:
+
+| | Line of PHerc0343 | Line of PHerc0306B | AUC PHerc1447 | AUC PHerc0841 | Seconds per cube |
+|---|---|---|---|---|---|
+| `vesuvius-3d-ink` at `ed4f05e` | **0.942** | **0.904** | **0.836** | **0.884** | 1.1, without reading the scan and saving |
+| This tool, `--speed fastest --cube-size largest --readings 4` | 0.877 | 0.868 | 0.821 | 0.870 | 5.3, or 4.3 with `--compile` |
+| This tool, `--speed fastest` | 0.817 | 0.836 | 0.812 | 0.858 | 3.0, or 2.5 with `--compile` |
+
+We ran it on the same RTX 3070 with the settings of its author, but with reader-v3, the reader of this tool, instead of its default argus-v3, and with cubes of 256 voxels. The lines are the correlation with a published ink map, as explained under [Larger cubes](#larger-cubes). Its lead over our largest cubes with one reading is clear on the two lines and not on the two strips. Its author chose its settings on labels of the two strips; ours was picked on the two lines. The numbers are in [other_tests.json](benchmark/results/other_tests.json).
+
+Use this tool to keep the method and the output of the original.
 
 ## Limits
 
@@ -161,7 +175,7 @@ So we measured no loss of accuracy with `fastest` on these strips, but its outpu
 
 **`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. What we measured with `--speed fastest`:
 
-- On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817 for one reading, and 0.851 against 0.836. This is agreement with another ink map, not a test of whether people can read more. The ink reader's training list has an item called 0343P; we could not find out whether it is part of PHerc0343.
+- On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817 for one reading, and 0.851 against 0.836. The same ink reader made that map, on a mesh and without the cube limit. So this is agreement with another ink map, not a test of whether people can read more. The ink reader was trained on PHerc0343P, which the Vesuvius open data lists as a separate fragment with its own scans, and not on this scan of PHerc0343. We do not know whether the two once belonged to the same roll.
 - Against the ink labels of the two strips, the gain is not clear, as the table shows.
 - Over the whole PHerc0841 strip it took 6.0 seconds per cube, against 4.0 for one reading.
 
@@ -203,8 +217,9 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `--cube-size largest` | 0.861 | 0.856 | 0.820 | 0.860 | 4.5 / 3.8 |
 | `--cube-size largest --readings 4` | **0.877** | **0.868** | 0.821 | 0.870 | 6.1 / 6.3 |
 
-- **Lines:** correlation with the official ink map of one published line each. This is agreement with another ink map.
+- **Lines:** correlation with the official ink map of one published line each. The same ink reader made that map, on a mesh and without the cube limit, so larger cubes are expected to match it better.
 - **Reading: no gain shown.** In a small blind test, an AI model read the 22 letters of these two lines four times each. Of the 88 answers, 39 were right from the largest cubes with four readings, 41 from 256 cubes with one reading and 56 from the official map. The difference of -2 has a 95% interval from -11 to 8, so the test cannot show a small gain or loss.
+- **On 34 other letters:** we also tried this setting on another part of PHerc0841, with letters from the data set [herculaneum-strips](https://huggingface.co/datasets/GreenTomato5/herculaneum-strips) by GreenTomato5. The mean AUC rises from 0.833 to 0.843 (+0.010, 0.004 to 0.016). Those ink labels are mostly an ink model's prediction cut at a threshold, so this is not a check against ink marked by hand. An AI model named 30 of 68 letters right, against 28 for 256 cubes with one reading and 60 for the labels themselves. The numbers are in [other_tests.json](benchmark/results/other_tests.json).
 - **AUC:** the two benchmark strips with human labels. Against 256 cubes with one reading, the change with the largest cubes and four readings is +0.008 (-0.001 to +0.019) on PHerc1447 and +0.012 (-0.007 to +0.034) on PHerc0841. So the labels show no loss, and no clear gain either.
 - **How we chose:** six settings, with a rule written down before any result was opened. The rule picked the largest cubes with four readings. The two lines that picked it are the same lines as in the table, so expect less on other scrolls.
 - **The gain belongs to the whole setting.** A larger cube shows the ink reader more of each letter, but it also overlaps its neighbours more, and the surface model sees larger windows.

@@ -1,0 +1,123 @@
+{
+ "note": "Tests outside the benchmark of this repository, December 24 to 26, 2026, RTX 3070. 'fastest' is --speed fastest; 'largest' adds --cube-size largest; 'largest four' adds --readings 4.",
+ "other_tool": {
+  "note": "vesuvius-3d-ink by Yupeng Tang (https://github.com/yupengtang/vesuvius-3d-ink) at ed4f05e with the settings of its author, but with reader-v3 instead of its default reader argus-v3, on cubes of 256 voxels at the same corners as this tool. PHerc0343 and PHerc0306B: correlation with the published ink map of one line, which the same reader made on a mesh. PHerc1447 and PHerc0841: AUC on the two benchmark strips. Its author chose the settings on labels of these two strips; the setting 'largest four' was picked on the two lines. 95% intervals from blocks of 256 px. seconds_per_cube: median in our own wrapper, without reading the scan and without saving. The times of this tool include both.",
+  "PHerc0343": {
+   "score": {
+    "vesuvius-3d-ink": 0.9422,
+    "fastest": 0.8171,
+    "largest": 0.8607,
+    "largest four": 0.8769
+   },
+   "vesuvius-3d-ink minus largest": {
+    "change": 0.0815,
+    "ci95": [
+     0.0605,
+     0.1021
+    ]
+   },
+   "seconds_per_cube": 1.06
+  },
+  "PHerc0306B": {
+   "score": {
+    "vesuvius-3d-ink": 0.9042,
+    "fastest": 0.8361,
+    "largest": 0.8565,
+    "largest four": 0.8677
+   },
+   "vesuvius-3d-ink minus largest": {
+    "change": 0.0477,
+    "ci95": [
+     0.0207,
+     0.0775
+    ]
+   },
+   "seconds_per_cube": 1.14
+  },
+  "PHerc1447": {
+   "score": {
+    "vesuvius-3d-ink": 0.8363,
+    "fastest": 0.8124,
+    "largest": 0.8197,
+    "largest four": 0.8207
+   },
+   "vesuvius-3d-ink minus largest": {
+    "change": 0.0166,
+    "ci95": [
+     -0.0079,
+     0.046
+    ]
+   },
+   "seconds_per_cube": 1.1
+  },
+  "PHerc0841": {
+   "score": {
+    "vesuvius-3d-ink": 0.8838,
+    "fastest": 0.8577,
+    "largest": 0.8603,
+    "largest four": 0.8696
+   },
+   "vesuvius-3d-ink minus largest": {
+    "change": 0.0235,
+    "ci95": [
+     -0.003,
+     0.0541
+    ]
+   },
+   "seconds_per_cube": 1.1
+  }
+ },
+ "letters_34": {
+  "note": "Mean AUC on 34 letters of PHerc0841 (z 8448 to 12432) from the data set herculaneum-strips by GreenTomato5 (Hugging Face, MIT) at b0321ee. Its ink labels are mostly an ink model's prediction cut at a threshold, so this is not a check against ink marked by hand. The letters and the score were fixed before any ink was computed; the comparison with 'fastest' was added later. The interval resamples letters. The scroll centre came from the surface of the data set.",
+  "fastest": 0.8334,
+  "largest four": 0.8433,
+  "largest four minus fastest": {
+   "change": 0.0099,
+   "ci95": [
+    0.004,
+    0.0161
+   ],
+   "letters_better": 26
+  }
+ },
+ "reading": {
+  "note": "First answers that name the right letter. All readers were sessions of an AI model that did not know which setting made a picture. Rounds 1 and 2: 22 letters of the two published lines, two answers per letter from single pictures and two from pictures of the whole line. Round 3: the 34 letters, two answers each. Rounds 1 and 2 did not pass their own rule: at least 8 of 22 letters read by both readers with confidence 50 or more in the published map (they got 7 and 5). Round 3 had another rule, at least half of the answers right in the labels of the data set, and passed it.",
+  "round 1": {
+   "answers": 88,
+   "fastest": 40,
+   "published map": 56,
+   "longest run of right letters": {
+    "fastest": 5,
+    "published map": 7
+   }
+  },
+  "round 2": {
+   "answers": 88,
+   "fastest": 41,
+   "largest four": 39,
+   "published map": 56
+  },
+  "round 3": {
+   "answers": 68,
+   "fastest": 28,
+   "largest four": 30,
+   "labels of the data set": 60,
+   "by_chance": {
+    "fastest": 5.2,
+    "largest four": 4.4
+   },
+   "largest four minus fastest": {
+    "difference": 2,
+    "ci95": [
+     -8.0,
+     11.0
+    ]
+   }
+  }
+ },
+ "restart": {
+  "note": "--speed fastest --compile --z-range on 12 cubes of PHerc1447, killed after 6 cubes and started again, against an uninterrupted run with a list of the same cubes, at b058ca8. The same test without --compile passed on earlier versions.",
+  "zarr_chunks": 36,
+  "identical_chunks": 36
+ }
+}
