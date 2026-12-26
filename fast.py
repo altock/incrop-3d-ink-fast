@@ -44,6 +44,13 @@ MODES = {
 }
 
 
+def sized(mode, side):
+    """`mode` for cubes of `side` voxels. Eight windows cover any size: each a whole number of 16-voxel tokens wide,
+    and overlapping by at least 24 voxels."""
+    window = 16 * -(-(side + 24) // 32)
+    return mode._replace(window=window, stride=side - window)
+
+
 # ---------------------------------------------------------------- surface model
 
 

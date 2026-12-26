@@ -418,8 +418,22 @@ def is_complete(path):
         return False
 
 
-_ramp = (np.minimum(np.arange(SIDE) + 1, SIDE - np.arange(SIDE)).clip(max=64) / 64.0).astype(np.float32)
-BLEND = _ramp[:, None, None] * _ramp[None, :, None] * _ramp[None, None]  # weight of a voxel within its cube
+def set_side(side):
+    """Set the cube edge in voxels, and with it the weight of each voxel when cubes are blended."""
+    global SIDE, BLEND
+    SIDE = fast.SIDE = side
+    ramp = (np.minimum(np.arange(side) + 1, side - np.arange(side)).clip(max=64) / 64.0).astype(np.float32)
+    BLEND = ramp[:, None, None] * ramp[None, :, None] * ramp[None, None]
+
+
+set_side(SIDE)
+
+
+def largest_side(voxel_um):
+    """Edge of the largest cube within the 2.5 mm of the 3D Ink prize, in steps of 8 voxels."""
+    if not 8 <= voxel_um <= 10:
+        raise SystemExit(f"--cube-size largest is for scans of 8 to 10 um per voxel, not {voxel_um}")
+    return int(2500 / voxel_um) // 8 * 8
 
 
 def zarr_codec():
@@ -561,7 +575,7 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False):
         change[index[last] + 1] -= 1
     most = len(origins) if keep_cubes else max(itertools.accumulate(change))
     print(
-        f"{len(origins)} cubes in {len(layers)} layers. At most {most} cube files at a time: up to {most * 0.025:.1f} "
+        f"{len(origins)} cubes in {len(layers)} layers. At most {most} cube files at a time: up to {most * 0.025 * (SIDE / 256) ** 3:.1f} "
         f"GB, {shutil.disk_usage(out).free / 1e9:.0f} GB free",
         flush=True,
     )
@@ -632,7 +646,8 @@ def refuse_reserved(volume, shape, origins, scale=1):
 
 def empty_octants(raw):
     """How many of a cube's 8 octants are all zero."""
-    return 8 - int(raw.reshape(2, 128, 2, 128, 2, 128).any((1, 3, 5)).sum())
+    half = len(raw) // 2
+    return 8 - int(raw.reshape(2, half, 2, half, 2, half).any((1, 3, 5)).sum())
 
 
 def read_cube(volume, origin, warn=True):
@@ -696,7 +711,7 @@ def check_settings(out, settings):
     path = out / "settings.json"
     settings = json.loads(json.dumps(settings))
     if path.is_file():
-        before = json.loads(path.read_text())
+        before = {"cube": 256, **json.loads(path.read_text())}  # folders from before --cube-size do not name it
         changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
         if changed:
             raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
@@ -712,7 +727,7 @@ def parse_args():
     p.add_argument("--volume", required=True, help="OME-Zarr scan: local folder or URL")
     p.add_argument("--volume-id", default="", help="scan id, if the path does not show it")
     p.add_argument("--level", default="0", help="resolution level to read; use the one nearest 8-9.4 um")
-    p.add_argument("--voxel-um", type=float, default=8.64, help="only written to the output metadata")
+    p.add_argument("--voxel-um", type=float, help="voxel size, for the metadata and --cube-size (default: 8.64)")
     p.add_argument(
         "--origin",
         type=int,
@@ -737,6 +752,12 @@ def parse_args():
         choices=(1, 4),
         default=1,
         help="4: average four mirrored readings of every tile. Slower; see README (default: 1)",
+    )
+    p.add_argument(
+        "--cube-size",
+        choices=("256", "largest"),
+        default="256",
+        help="largest: the largest cube within 2.5 mm, 288 voxels at 8.64 um. Needs --speed fastest and --voxel-um",
     )
     p.add_argument("--out", type=Path, required=True, help="output folder; finished cubes found there are skipped")
     p.add_argument(
@@ -764,6 +785,11 @@ def parse_args():
         p.error("--z-range needs --umbilicus: each cube is read on its own, so no centre is estimated across cubes")
     if (args.box or args.keep_cubes) and not args.z_range:
         p.error("--box and --keep-cubes go with --z-range")
+    if args.cube_size == "largest" and args.voxel_um is None:
+        raise SystemExit("--cube-size largest needs the scan's voxel size: give --voxel-um")
+    if args.cube_size == "largest" and args.speed != "fastest":
+        raise SystemExit("--cube-size largest goes with --speed fastest")
+    args.voxel_um = args.voxel_um or 8.64
     missing = [str(f) for f in (args.reader, args.surface, args.backbone) if not f.is_file()]
     if missing:
         p.error("weights not found: " + ", ".join(missing) + ". Run fetch_weights.py first.")
@@ -788,6 +814,10 @@ def main():
         problem = mode.fused and fast.fused_kernels_missing()
         if problem:
             print(f"warning: villa's fused kernels cannot run: {problem}. Slower, and rounded differently", flush=True)
+    if args.cube_size == "largest":
+        set_side(largest_side(args.voxel_um))
+        mode = fast.sized(mode, SIDE)
+        print(f"cubes of {SIDE} voxels, {SIDE * args.voxel_um / 1000:.2f} mm", flush=True)
     if args.villa:
         sys.path.insert(0, str(args.villa / "dinovol"))
     from vesuvius.ink_detection.volume_io import open_volume
@@ -836,6 +866,7 @@ def main():
             device=dev.type,
             z_range=args.z_range,
             box=args.box,
+            cube=SIDE,
             centre=used.get("centre_yx") or used["control_points"],
             weights={f: sha256(getattr(args, f)) for f in ("reader", "surface", "backbone")},
         ),

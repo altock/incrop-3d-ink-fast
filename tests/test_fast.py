@@ -348,17 +348,73 @@ class Tune(unittest.TestCase):
         torch.testing.assert_close(wide[1:-1], trained)  # the same positions, plus one token on each side
 
 
+class CubeSize(unittest.TestCase):
+    """--cube-size largest: the largest cube within the 2.5 mm of the 3D Ink prize."""
+
+    def setUp(self):
+        self.addCleanup(tool.set_side, 256)
+
+    def test_largest_cube_within_the_rule(self):
+        for voxel_um, side in ((8.64, 288), (9.362, 264), (9.366, 264), (9.0, 272)):
+            self.assertEqual(tool.largest_side(voxel_um), side)
+            self.assertLessEqual(side * voxel_um, 2500)
+        for voxel_um in (7.9, 2.4, 12.0, 0):  # the models were trained near 8 to 9.4 um
+            with self.assertRaises(SystemExit):
+                tool.largest_side(voxel_um)
+
+    def test_windows_still_cover_the_cube(self):
+        for side, window, stride in ((256, 144, 112), (264, 144, 120), (288, 160, 128)):
+            mode = fast.sized(fast.MODES["fastest"], side)
+            self.assertEqual((mode.window, mode.stride), (window, stride))
+            self.assertEqual(mode.window + mode.stride, side)
+            self.assertEqual(mode.window % 16, 0)  # whole tokens
+        self.assertEqual(fast.sized(fast.MODES["fastest"], 256), fast.MODES["fastest"])
+
+    def test_the_surface_step_runs_at_every_size(self):
+        for side in (264, 288):
+            tool.set_side(side)
+            ct = torch.from_numpy(np.random.default_rng(1).integers(0, 256, (side,) * 3).astype(np.float32))
+            band, normal = fast.predict_surface(FakeSurfaceModel(), ct, torch.ones(3, side, side, side), fast.sized(fast.MODES["fastest"], side))
+            self.assertEqual((tuple(band.shape), tuple(normal.shape)), ((side,) * 3, (3, side, side, side)))
+            self.assertTrue(torch.isfinite(band).all())
+
+    def test_larger_cubes_blend_and_cover_the_range(self):
+        tool.set_side(288)
+        origins = tool.grid((640, 384, 300), (0, 600))
+        seen = np.zeros((640, 384, 300), bool)
+        for origin in origins:
+            seen[tuple(slice(a, a + 288) for a in origin)] = True
+        self.assertTrue(seen[:600].all() and not seen[600:].any())
+        with tempfile.TemporaryDirectory() as folder:
+            cubes = Path(folder) / "cubes"
+            cubes.mkdir()
+            for origin in origins:  # the same ink everywhere: blending must return it, up to 8-bit rounding
+                full = np.ones((288,) * 3, bool)
+                tool.save_atomic(tool.cube_path(cubes, origin), dict(sheets=np.array(1), mask_bits=np.packbits(full), values=np.full(full.size, 0.5, np.float32)))
+            tool.write_zarr(Path(folder) / "ink.zarr", cubes, origins, (640, 384, 300), 8.64)
+            for name, chunk in files(Path(folder) / "ink.zarr/0").items():
+                if name[0] != ".":
+                    self.assertTrue(set(chunk) <= {0, 128}, name)
+
+    def test_empty_parts_are_counted_at_every_size(self):
+        for side in (256, 264, 288):
+            raw = np.ones((side,) * 3, np.uint8)
+            raw[: side // 2, : side // 2, : side // 2] = 0
+            self.assertEqual(tool.empty_octants(raw), 1)
+
+
 class CommandLine(unittest.TestCase):
     """main() with made-up models and scans."""
 
     def setUp(self):
+        self.addCleanup(tool.set_side, 256)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         for name in ("reader", "surface", "backbone"):
             (self.root / name).write_text(name)
         self.levels = {"0": np.full((1024, 512, 512), 9, np.uint8), "1": np.full((512, 256, 256), 9, np.uint8)}
-        self.centres, self.readings = {}, None
+        self.centres, self.readings, self.shapes = {}, None, set()
 
     def umbilicus(self, **data):
         path = self.root / f"umbilicus{len(list(self.root.glob('umb*')))}.json"
@@ -371,8 +427,9 @@ class CommandLine(unittest.TestCase):
         argv = ["tool", "--volume", "scan.zarr", "--device", "cpu", "--out", str(self.root / out), *weights, *args]
 
         def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings=1):
-            self.centres[origin], self.readings = np.broadcast_to(centre, (256, 2)), readings
-            return fake_cube(origin)
+            self.centres[origin], self.readings = np.broadcast_to(centre, (tool.SIDE, 2)), readings
+            self.shapes, self.mode = self.shapes | {raw.shape}, mode
+            return fake_cube(origin) if tool.SIDE == 256 else dict(sheets=np.array(0))
 
         printed = io.StringIO()
         with (
@@ -438,6 +495,31 @@ class CommandLine(unittest.TestCase):
         self.refused("readings", *cube, "--readings", "4")
         self.main(*cube, "--readings", "4", out="four")
         self.assertEqual(self.readings, 4)
+
+    def test_largest_cubes(self):
+        centre = self.umbilicus(centre_yx=[1, 2])
+        cube = ("--origin", "0", "0", "0", "--umbilicus", centre)
+        self.main(*cube)
+        self.assertEqual(self.shapes, {(256,) * 3})  # unless asked
+        settings = json.loads((self.root / "out/settings.json").read_text())
+        self.assertEqual(settings.pop("cube"), 256)
+        (self.root / "out/settings.json").write_text(json.dumps(settings))
+        self.main(*cube)  # a folder from before this option stays valid
+        slim = fast.MODES["fastest"]._replace(fused=False, rope_tokens=None)  # runs without a GPU or a real model
+        self.enterContext(mock.patch.dict(fast.MODES, fastest=slim))
+        large = ("--cube-size", "largest", "--speed", "fastest")
+        self.refused("voxel", *cube, *large, out="a")  # the default voxel size may be wrong for this scan
+        self.refused("fastest", *cube, "--cube-size", "largest", "--voxel-um", "8.64", out="b")
+        self.shapes = set()
+        self.main(*cube, *large, "--voxel-um", "8.64", out="c")
+        self.assertEqual((self.shapes, self.mode.window), ({(288,) * 3}, 160))
+        tool.set_side(256)  # main() runs once per process
+        self.main(*cube, *large, "--voxel-um", "9.366", out="d")
+        self.assertEqual(self.mode.window, 144)
+        tool.set_side(256)
+        self.refused("cube", *cube, "--speed", "fastest", "--voxel-um", "8.64", out="c")
+        self.refused("leaves the volume", "--origin", "0", "0", "240", "--umbilicus", centre, *large, "--voxel-um", "8.64", out="e")
+        self.main("--z-range", "0", "512", "--umbilicus", centre, *large, "--voxel-um", "8.64", out="f")
 
     def test_other_settings_need_another_folder(self):
         one, two = self.umbilicus(centre_yx=[1, 2]), self.umbilicus(centre_yx=[1, 3])
