@@ -1,5 +1,5 @@
 {
- "note": "--speed fastest with and without --compile, RTX 3070, 2026-12-25 and 26. auc, change: all 367 cubes of the two benchmark strips against human labels, 95% intervals from blocks of 256 px. cubes: how the cubes of 'fastest compiled' differ from 'fastest' (compare_modes.py). seconds: gaps between finished cube files on six cubes from each of four scrolls, so the first cube of each run is left out. A search through a log file ran during part of the PHerc1447 runs.",
+ "note": "--speed fastest with and without --compile, RTX 3070, 2026-12-25 and 26. auc, change: all 367 cubes of the two benchmark strips against human labels, 95% intervals from blocks of 256 px. cubes: how the cubes of 'fastest compiled' differ from 'fastest' (compare_modes.py). seconds: gaps between finished cube files on six cubes from each of four scrolls, so the first cube of each run is left out. seconds_to_first_cube: from the start of the run, after loading, to the first cube file; PHerc1447 ran first, when PyTorch had saved few or no compiled files. seconds_to_first_cube_with_no_compiler_files: the same after emptying PyTorch's folder of compiled files, while other work used two processor threads. repeated_files: cube files computed twice, and how many are the same bit for bit. A search through a log file ran during part of the PHerc1447 runs.",
  "auc": {
   "PHerc1447": {
    "fastest": 0.8123552019412601,
@@ -199,5 +199,54 @@
  "times_faster_median_of_ratios": {
   "fastest": 1.18,
   "largest four": 1.22
+ },
+ "seconds_to_first_cube": {
+  "fastest": {
+   "PHerc1447": 5.1,
+   "PHerc0343": 4.6,
+   "PHerc0841": 5.1,
+   "PHerc0306B": 4.8
+  },
+  "fastest compiled": {
+   "PHerc1447": 30.8,
+   "PHerc0343": 14.0,
+   "PHerc0841": 14.9,
+   "PHerc0306B": 15.7
+  },
+  "largest four": {
+   "PHerc1447": 7.6,
+   "PHerc0343": 6.5,
+   "PHerc0841": 6.5,
+   "PHerc0306B": 7.1
+  },
+  "largest four compiled": {
+   "PHerc1447": 40.8,
+   "PHerc0343": 15.8,
+   "PHerc0841": 15.9,
+   "PHerc0306B": 16.3
+  }
+ },
+ "repeated_files": {
+  "compiler files kept": {
+   "computed_twice": 24,
+   "identical": 24
+  },
+  "compiler files built again": {
+   "computed_twice": 12,
+   "identical": 4,
+   "largest_change_of_one_ink_value": 0.0015,
+   "sheet_voxels_changed_in_two_files": [
+    12,
+    7
+   ]
+  }
+ },
+ "seconds_to_first_cube_with_no_compiler_files": {
+  "fastest compiled": {
+   "PHerc1447": 44.4
+  },
+  "largest four compiled": {
+   "PHerc1447": 48.7
+  }
  }
 }

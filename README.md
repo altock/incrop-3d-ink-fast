@@ -5,7 +5,7 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile, with villa's own mirror averaging. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--cube-size largest`**: reads cubes of up to 2.5 mm, the most that the 3D Ink prize allows, instead of 2.2 to 2.4 mm. The ink agrees clearly better with the official ink maps on two published lines. It is slower. See [Larger cubes](#larger-cubes).
-- **`--compile`**: makes `fastest` about 1.2 times faster again, after a slower first cube. The output changes a little; against human labels we measured no loss. See [Compiling](#compiling).
+- **`--compile`**: makes `fastest` about 1.2 times faster again, after a slower first cube. The output changes a little; against human labels the AUC changes by less than 0.002. See [Compiling](#compiling).
 - **`--z-range`**: one command lays out the cubes for part of a scan, blends them while it runs and writes one OME-Zarr. It deletes cube files that it no longer needs. Like the original, it continues after a crash.
 
 | Setting | Seconds per cube | Speed-up (95% interval) | Speed-up without the original's pauses | AUC PHerc1447 | AUC PHerc0841 |
@@ -18,7 +18,7 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 
 Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube. They leave out the first cube of each run, loading the models, and the final blending into one Zarr. Larger cubes were timed separately: see [Larger cubes](#larger-cubes).
 
-**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. We compared both versions on another set of 24 cubes, six from each of four scrolls. `fastest` wrote the same files, bit for bit, and went from 3.3 to 3.0 seconds per cube (1.12 times faster). The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away. The first cube of each run is not timed ([speedups.json](benchmark/results/speedups.json)). The tables and the text here still show the older times. You can continue a run that an older version started; with `--readings 4`, its later cubes then differ by up to that 0.0005.
+**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. We compared both versions on another set of 24 cubes, six from each of four scrolls. `fastest` wrote the same files, bit for bit, and went from 3.3 to 3.0 seconds per cube (1.12 times faster). The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away. The first cube of each run is not timed ([speedups.json](benchmark/results/speedups.json)). The other tables and the text here still show the older times, except under [Compiling](#compiling). You can continue a run that an older version started; with `--readings 4`, its later cubes then differ by up to that 0.0005.
 
 **Other scrolls:** we also ran the untouched original tool against `fastest` on six cubes from each of four scrolls and timed the last five. `fastest` was 4.1 times faster on PHerc1447 and 4.0 times on PHerc0841, PHerc0343 and PHerc0306B ([four_scrolls.json](benchmark/results/four_scrolls.json)). We checked accuracy against ink labels on the first two only.
 
@@ -173,16 +173,18 @@ To compare the modes on the two benchmark strips yourself, see [Reproduce](#repr
 
 | `--speed fastest` with | Seconds per cube: plain / compiled | Change in AUC, PHerc1447 | Change in AUC, PHerc0841 |
 |---|---|---|---|
-| 256 cubes, one reading | 3.0 / 2.5 | +0.000 (-0.000 to +0.001) | -0.001 (-0.003 to +0.001) |
+| cubes of 256 voxels, one reading | 3.0 / 2.5 | +0.000 (-0.000 to +0.001) | -0.001 (-0.003 to +0.001) |
 | `--cube-size largest --readings 4` | 5.3 / 4.3 | +0.000 (-0.001 to +0.001) | -0.001 (-0.004 to +0.000) |
 
-- **Use it for long runs.** The first cube takes about 9 to 14 seconds longer, which pays back after about 10 to 30 cubes. The seconds in the table leave out the first cube. They are medians over five cubes from each of four scrolls.
-- **The output is not the same,** because compiled code rounds differently. Over the 367 cubes of the two strips, with 256 cubes and one reading, 113 have a different number of sheets than without `--compile`. The two runs share 99.2% (PHerc1447) and 96.8% (PHerc0841) of the sheet voxels that either finds, and the ink values correlate at 0.994 and 0.985.
-- **On our computer it repeats:** 24 cubes that we computed twice, on different days, gave the same files bit for bit. With another GPU or another version of PyTorch, expect small differences.
+- **Use it for long runs.** The first cube takes about 10 seconds longer, which pays back after about 10 to 20 cubes. The very first time it takes about 30 to 40 seconds longer, because PyTorch then builds its compiled files and saves them in the temporary folder. That pays back after about 35 to 80 cubes.
+- **Times:** medians over five cubes from each of four scrolls, on an RTX 3070, the only card we tried. They leave out the first cube. Both columns are the current version, which is faster than the older times in the other tables. Over the whole PHerc0841 strip, 219 cubes of 256 voxels, it took 2.9 seconds per cube instead of 3.5.
+- **The output is not the same,** because compiled code rounds differently. With cubes of 256 voxels and one reading, 113 of the 367 cubes of the two strips get a different number of sheets than without `--compile`. The two runs share 99.2% (PHerc1447) and 96.8% (PHerc0841) of the sheet voxels that either finds, and the ink values correlate at 0.993 and 0.985. Most values move by less than 0.03, a few by up to 0.6, and in the worst cube the runs share 84% of the voxels.
+- **On our computer it repeats while PyTorch's saved files are in place:** 12 cubes in both settings, computed again the next day, gave the same files bit for bit. When PyTorch builds those files again, tiny differences appear: on six cubes in both settings, no ink value moved by more than 0.002, and two of the 12 files gained or lost 12 and 7 sheet voxels out of 7 to 8 million. With another GPU or another version of PyTorch, expect more.
+- PyTorch may print two hints at the start, about `set_float32_matmul_precision` and `max_autotune_gemm`. They are harmless.
 - **Accuracy:** the AUCs use all 367 cubes and the human labels. We wrote down the limits before the runs: at most 0.005 lower, with an interval not wholly below zero. We did not score it on the two published lines.
 - One output folder holds one setting, and the tool refuses to mix them. Continue a folder made with `--compile` with this version or a later one: older versions do not notice the difference.
 
-All numbers are in [compile.json](benchmark/results/compile.json).
+The scores, differences and times are in [compile.json](benchmark/results/compile.json).
 
 ## Larger cubes
 
