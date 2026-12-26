@@ -14,9 +14,11 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 | `--speed fastest` | 3.3 | 3.99 (3.95 to 4.05) | 3.70 | 0.812 | 0.858 |
 | `--speed fastest --readings 4` | 5.0 | 2.65 (2.59 to 2.71) | 2.45 | 0.814 | 0.868 |
 
-Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube, but not loading the models.
+Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube. They leave out the first cube of each run, loading the models, and the final blending into one Zarr.
 
-**Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds.
+**Other scrolls:** we also timed the untouched original tool against `fastest` on six cubes from each of four scrolls. `fastest` was 4.1 times faster on PHerc1447 and 4.0 times on PHerc0841, PHerc0343 and PHerc0306B ([four_scrolls.json](benchmark/results/four_scrolls.json)). We checked accuracy against ink labels on the first two only.
+
+**Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds. The final blending is the same step in every mode. For this strip it takes 40 to 60 seconds on a normal disk, which makes the whole job about 3.2 times faster. On the slow disk it took 270 seconds.
 
 The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. The full results are in [timing.json](benchmark/results/timing.json) and [modes.json](benchmark/results/modes.json). Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting reads ink better than another. See [Speed modes](#speed-modes) for the differences.
 
@@ -98,7 +100,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python fetch_weights.py
 | `atlas-mini-h.safetensors` | [AlexSychovUN/atlas-mini-h-allowed](https://huggingface.co/AlexSychovUN/atlas-mini-h-allowed) | MIT |
 | `dinovol_teacher_backbone.pt` | [DINOvol checkpoint](https://huggingface.co/scrollprize/g256_compassrope_qknorm_step_781000) | None stated |
 
-Versions are pinned and checksums are verified. Only the 256 MB that is needed is read from the 2.6 GB DINOvol checkpoint, and no code stored in it is run.
+Versions are pinned and checksums are verified. Only the 256 MB that is needed is read from the 2.6 GB DINOvol checkpoint, and no code stored in it is run. The tool also refuses a reader file that holds code.
 
 ## Use
 
@@ -143,7 +145,7 @@ Against `original`, over all 367 cubes:
 | Correlation of the ink values, PHerc1447 / PHerc0841 | 0.998 / 0.992 | 0.976 / 0.918 | 0.925 / 0.892 |
 | Sheet voxels found by both, as a share of those found by either, PHerc1447 / PHerc0841 | 99.8% / 98.0% | 94.9% / 82.9% | 94.9% / 82.9% |
 
-The 95% intervals in this section and in the table at the top resample blocks of 256 pixels, about the size of a letter. The [results](#results) of the original README resample 64-pixel blocks, which makes their intervals narrower. No interval accounts for the small number of letters: about eight, on two scrolls.
+The 95% intervals in this section and in the table at the top come from `benchmark/compare_modes.py`. It takes the surface points, labels, blending and AUC from the original `benchmark/benchmark.py`, which is unchanged, but resamples blocks of 256 pixels, about the size of a letter. The [results](#results) of the original README resample 64-pixel blocks, which makes their intervals narrower. No interval accounts for the small number of letters: about eight, on two scrolls.
 
 So we measured no loss of accuracy with `fastest` on these strips, but its output is not the same. Use `exact` if you need to match earlier results.
 

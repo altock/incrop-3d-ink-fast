@@ -1,0 +1,78 @@
+{
+ "PHerc1447": {
+  "cubes_timed": 5,
+  "sheets_per_cube_original": [
+   31,
+   26,
+   24,
+   31,
+   26,
+   22
+  ],
+  "original_s": 12.81,
+  "fastest_s": 3.12,
+  "speedup_median": 4.07,
+  "speedup_range": [
+   3.94,
+   4.13
+  ],
+  "fastest_cubes_equal_to_earlier_run": "6/6"
+ },
+ "PHerc0841": {
+  "cubes_timed": 5,
+  "sheets_per_cube_original": [
+   33,
+   28,
+   35,
+   44,
+   32,
+   41
+  ],
+  "original_s": 14.38,
+  "fastest_s": 3.56,
+  "speedup_median": 4.01,
+  "speedup_range": [
+   3.98,
+   4.28
+  ],
+  "fastest_cubes_equal_to_earlier_run": "6/6"
+ },
+ "PHerc0343": {
+  "cubes_timed": 5,
+  "sheets_per_cube_original": [
+   22,
+   28,
+   24,
+   25,
+   36,
+   29
+  ],
+  "original_s": 13.12,
+  "fastest_s": 3.22,
+  "speedup_median": 4.01,
+  "speedup_range": [
+   3.87,
+   4.17
+  ],
+  "fastest_cubes_equal_to_earlier_run": "2/6"
+ },
+ "PHerc0306B": {
+  "cubes_timed": 5,
+  "sheets_per_cube_original": [
+   22,
+   20,
+   25,
+   26,
+   38,
+   19
+  ],
+  "original_s": 12.36,
+  "fastest_s": 3.16,
+  "speedup_median": 4.02,
+  "speedup_range": [
+   3.88,
+   4.08
+  ],
+  "fastest_cubes_equal_to_earlier_run": "3/6"
+ }
+}
