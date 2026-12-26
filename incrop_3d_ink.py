@@ -35,6 +35,7 @@ import torch.nn.functional as F
 from scipy import ndimage as ndi
 
 import fast
+import fetch_weights
 
 SIDE = 256  # cube edge in voxels: 2.21 mm at 8.64 um, 2.40 mm at 9.366 um
 PATCH = 384  # reader input size in pixels
@@ -65,6 +66,8 @@ def load_reader(path):
     """The 2D ink reader, loaded with villa's own checkpoint loader."""
     from vesuvius.ink_detection.inference.infer import configure_single_model
 
+    if sha256(path) != fetch_weights.FILES["reader-v3.pth"][1]:
+        print(f"warning: {path} is not the reader-v3.pth that this tool was tested with", flush=True)
     torch.load(path, map_location="cpu", weights_only=True)  # raises if the file holds code, which villa's loader runs
     reader = configure_single_model(Path(path), amp_dtype="auto")
     reader.model.to(dev)

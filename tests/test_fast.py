@@ -510,9 +510,11 @@ class Files(unittest.TestCase):
 
     def test_a_reader_file_cannot_run_code(self):
         torch.save(dict(model=Trap(str(self.root / "trap"))), self.root / "reader.pth")
-        with self.assertRaises(pickle.UnpicklingError):
+        printed = io.StringIO()
+        with self.assertRaises(pickle.UnpicklingError), contextlib.redirect_stdout(printed):
             tool.load_reader(self.root / "reader.pth")
         self.assertFalse((self.root / "trap").exists())
+        self.assertIn("not the reader-v3.pth", printed.getvalue())  # said before the file is opened
 
 
 class CompareModes(unittest.TestCase):
