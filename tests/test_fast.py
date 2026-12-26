@@ -8,6 +8,8 @@ import functools
 import io
 import json
 import pickle
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -519,6 +521,26 @@ class CubeSize(unittest.TestCase):
             for name, chunk in files(Path(folder) / "ink.zarr/0").items():
                 if name[0] != ".":
                     self.assertTrue(set(chunk) <= {0, 128}, name)
+
+    def test_a_saved_compiled_function_does_not_reset_the_size(self):
+        """Numba imports the tool by name when it loads `link` from its cache, also while the tool runs as __main__."""
+        call = "a = np.zeros((4, 4, 24), np.float32); tool.link(a, a, a, a, np.ones((4, 4), np.int64), 2.0, 1.2)\n"
+        save = "import numpy as np, incrop_3d_ink as tool\n" + call
+        load = (
+            "import sys, types, numpy as np\n"
+            "tool = sys.modules['__main__'] = types.ModuleType('__main__'); tool.__file__ = sys.argv[1]\n"
+            "text = open(tool.__file__).read().replace('if __name__ == \"__main__\":', 'if False:')\n"
+            "exec(compile(text, tool.__file__, 'exec'), tool.__dict__)\n"
+            "tool.set_side(288)\n" + call + "print(tool.SIDE, tool.fast.SIDE)\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("incrop_3d_ink.py", "fast.py", "fetch_weights.py"):
+                shutil.copy(Path(tool.__file__).parent / name, folder)
+            for code in (save, load):
+                run = subprocess.run([sys.executable, "-c", code, str(Path(folder) / "incrop_3d_ink.py")], cwd=folder, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertTrue(list(Path(folder).glob("__pycache__/*.nbc")), "Numba saved nothing, so this tests nothing")
+        self.assertEqual(run.stdout.split(), ["288", "288"])
 
     def test_empty_parts_are_counted_at_every_size(self):
         for side in (256, 264, 288):

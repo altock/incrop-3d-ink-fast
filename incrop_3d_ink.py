@@ -491,15 +491,20 @@ def is_complete(path):
         return False
 
 
+def blend_weight(side):
+    """Weight of each voxel when cubes are blended: it falls off over 64 voxels towards the faces."""
+    ramp = (np.minimum(np.arange(side) + 1, side - np.arange(side)).clip(max=64) / 64.0).astype(np.float32)
+    return ramp[:, None, None] * ramp[None, :, None] * ramp[None, None]
+
+
 def set_side(side):
-    """Set the cube edge in voxels, and with it the weight of each voxel when cubes are blended."""
+    """Set the cube edge in voxels, here and in fast.py."""
     global SIDE, BLEND
     SIDE = fast.SIDE = side
-    ramp = (np.minimum(np.arange(side) + 1, side - np.arange(side)).clip(max=64) / 64.0).astype(np.float32)
-    BLEND = ramp[:, None, None] * ramp[None, :, None] * ramp[None, None]
+    BLEND = blend_weight(side)
 
 
-set_side(SIDE)
+BLEND = blend_weight(SIDE)  # not set_side(): Numba imports this file again by name, which must not reset fast.SIDE
 
 
 def largest_side(voxel_um):
