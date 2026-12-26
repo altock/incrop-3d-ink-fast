@@ -180,7 +180,8 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `--cube-size largest` | 0.861 | 0.856 | 0.820 | 0.860 | 4.5 / 3.8 |
 | `--cube-size largest --readings 4` | **0.877** | **0.868** | 0.821 | 0.870 | 6.1 / 6.3 |
 
-- **Lines:** correlation with the official ink map of one published line each. This is agreement with another ink map, not a test of whether people can read more.
+- **Lines:** correlation with the official ink map of one published line each. This is agreement with another ink map.
+- **Reading: no gain shown.** In a small blind test on these two lines, an AI model gave 39 of 88 letters right from the largest cubes with four readings, 41 from 256 cubes with one reading and 56 from the official map. The difference of -2 has a 95% interval from -11 to 8.
 - **AUC:** the two benchmark strips with human labels. Against 256 cubes with one reading, the change with the largest cubes and four readings is +0.008 (-0.001 to +0.019) on PHerc1447 and +0.012 (-0.007 to +0.034) on PHerc0841. So the labels show no loss, and no clear gain either.
 - **How we chose:** six settings, with a rule written down before any result was opened. The rule picked the largest cubes with four readings. The two lines that picked it are the same lines as in the table, so expect less on other scrolls.
 - **The gain belongs to the whole setting.** A larger cube shows the ink reader more of each letter, but it also overlaps its neighbours more, and the surface model sees larger windows.
