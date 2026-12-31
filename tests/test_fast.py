@@ -663,14 +663,15 @@ class Lift(unittest.TestCase):
         self.assertEqual((tool.ink3d_lift.OPTS, tool.ink3d_lift.MIN_FILL), (author, 0.05))
 
     def test_nothing_passes_from_one_cube_to_the_next(self):
-        half = bent_sheets(96)
-        half[:, :, 40:] = 0
+        """Papyrus on one side only: the surfaces on the other side are not read, and must not keep the last cube's ink."""
+        z, y, x = np.mgrid[:96, :96, :96]
+        side, outward = bent_sheets(96) * (0.6 * y + 0.8 * x < 45).astype(np.uint8), np.array([0, 0.6, 0.8])
         reader = tool.load_lift(SimpleNamespace(model=SlopeReader()))
-        alone = tool.lift_cube(reader, half, (0, 0, 0), [500, 500])
-        tool.lift_cube(reader, bent_sheets(96), (0, 0, 0), [500, 500])
-        after = tool.lift_cube(reader, half, (0, 0, 0), [500, 500])
-        for name in alone:
-            np.testing.assert_array_equal(after[name], alone[name])
+        alone = reader.one(side, outward), reader.valid
+        reader.one(bent_sheets(96), outward)
+        after = reader.one(side, outward), reader.valid
+        for a, b in zip(alone, after):
+            self.assertTrue(torch.equal(a, b))
 
     def test_a_cube_file_holds_that_ink(self):
         """Outward is from the scroll centre to the middle of the cube, at the height of its middle slice. Only the side counts."""
