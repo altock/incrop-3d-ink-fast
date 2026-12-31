@@ -575,7 +575,7 @@ class CubeSize(unittest.TestCase):
             "tool.set_side(288)\n" + call + "print(tool.SIDE, tool.fast.SIDE)\n"
         )
         with tempfile.TemporaryDirectory() as folder:
-            for name in ("incrop_3d_ink.py", "fast.py", "fetch_weights.py"):
+            for name in ("incrop_3d_ink.py", "fast.py", "fetch_weights.py", "ink3d_lift.py"):
                 shutil.copy(Path(tool.__file__).parent / name, folder)
             env = {k: v for k, v in os.environ.items() if k != "NUMBA_CACHE_DIR"}  # look where Numba saves by default
             for code in (save, load):
