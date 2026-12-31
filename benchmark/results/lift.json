@@ -1,0 +1,96 @@
+{
+ "note": "--method lift, Yupeng Tang's method (vesuvius-3d-ink at ed4f05e) with reader-v3, run with this tool's own command at 8825599 on December 31, 2026, RTX 3070, cubes of 256 voxels: 106, 89, 148 and 219 cubes. 'fastest' is --speed fastest on the same cube corners. 'original' is ink3d_lift.py at ed4f05e, run by our own script with its author's Gaussian window and the same reader. PHerc0343 and PHerc0306B: correlation with the published ink map of one line. PHerc1447 and PHerc0841: AUC against the public ink labels of the benchmark strips. Changes with 95% intervals. The rule for adding the method was written on December 26: no scroll worse than fastest, the mean of the two lines at least 0.03 higher, and every score within 0.005 of the original.",
+ "PHerc0343": {
+  "score": {
+   "lift": 0.9418,
+   "fastest": 0.8171,
+   "original": 0.9422
+  },
+  "lift minus fastest": {
+   "change": 0.1247,
+   "ci95": [
+    0.0923,
+    0.1556
+   ]
+  },
+  "lift minus original": {
+   "change": -0.0004,
+   "ci95": [
+    -0.0029,
+    0.002
+   ]
+  }
+ },
+ "PHerc0306B": {
+  "score": {
+   "lift": 0.9041,
+   "fastest": 0.8361,
+   "original": 0.9042
+  },
+  "lift minus fastest": {
+   "change": 0.068,
+   "ci95": [
+    0.0417,
+    0.101
+   ]
+  },
+  "lift minus original": {
+   "change": -0.0,
+   "ci95": [
+    -0.0035,
+    0.0036
+   ]
+  }
+ },
+ "PHerc1447": {
+  "score": {
+   "lift": 0.8357,
+   "fastest": 0.8124,
+   "original": 0.8363
+  },
+  "lift minus fastest": {
+   "change": 0.0233,
+   "ci95": [
+    -0.0032,
+    0.0547
+   ]
+  },
+  "lift minus original": {
+   "change": -0.0007,
+   "ci95": [
+    -0.0049,
+    0.0036
+   ]
+  }
+ },
+ "PHerc0841": {
+  "score": {
+   "lift": 0.8871,
+   "fastest": 0.8577,
+   "original": 0.8838
+  },
+  "lift minus fastest": {
+   "change": 0.0293,
+   "ci95": [
+    0.0014,
+    0.0604
+   ]
+  },
+  "lift minus original": {
+   "change": 0.0033,
+   "ci95": [
+    -0.0013,
+    0.0074
+   ]
+  }
+ },
+ "mean of the two lines": {
+  "lift minus fastest": {
+   "change": 0.0964,
+   "ci95": [
+    0.0749,
+    0.1174
+   ]
+  }
+ }
+}

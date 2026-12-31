@@ -2,7 +2,7 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It is the most accurate and the fastest setting here.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
+- **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It has the highest scores here on all four scrolls we tested, and it is the fastest setting.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile, with villa's own mirror averaging. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--cube-size largest`**: reads cubes of up to 2.5 mm, the most that the 3D Ink prize allows, instead of 2.2 to 2.4 mm. The ink agrees clearly better with the official ink maps on two published lines. It is slower. See [Larger cubes](#larger-cubes).
@@ -155,7 +155,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 - **A z-range:** see [Cover a z-range](#cover-a-z-range).
 - **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`. An estimate from many cubes does not fit the rule of the 3D Ink prize that each cube is read on its own: use `--umbilicus` there too.
 - **Overlap:** space the cubes 128 voxels apart for smooth blending.
-- **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`. It knows a scan by its id or its shape, at any `--level`.
+- **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`. It knows a scan by its id or its shape, at any `--level`. **It does not know the second scans** (ids that start with `20261223`) that the prize page now lists for ten of these scrolls. The same physical region is reserved there, at other z positions: check that yourself.
 - **Missing data:** it warns when part of a cube is all zeros.
 
 ## Speed modes
