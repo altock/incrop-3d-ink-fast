@@ -311,6 +311,17 @@ class FlushDisk(unittest.TestCase):
             self.assertTrue((out / "progress.json").is_file())
         every_disk.assert_not_called()
 
+    def test_flushes_the_chunks_before_it_notes_the_layer(self):
+        """The Zarr and the cubes may be links to other disks, so each folder is flushed by its own name."""
+        flushed = []
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "cubes").mkdir()
+            note = lambda path: flushed.append((path.name, (out / "progress.json").is_file(), (out / "ink.zarr/0/0/0/0").is_file()))
+            with mock.patch.object(tool, "flush_disk", note):
+                tool.run_grid(out, [(0, 0, 0)], (256, 256, 256), 8.64, fake_cube)
+        self.assertEqual(flushed, [("cubes", False, True), ("ink.zarr", False, True), (out.name, True, True)])
+
     @unittest.skipUnless(sys.platform == "linux", "only Linux reports it")
     def test_a_failed_flush_stops_the_run(self):
         with mock.patch.object(tool.ctypes, "CDLL") as libc, self.assertRaises(OSError):

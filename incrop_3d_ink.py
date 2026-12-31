@@ -753,7 +753,8 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False, backgroun
         """Blend the chunks that no later layer touches, note the layer as done, and delete what nothing needs."""
         if i >= done:
             write_chunks(zarr, cubes, {c: near for c, near in users.items() if last_layer[c] == z})
-            flush_disk(out)
+            for folder in (cubes, zarr):  # either may be a link to another disk
+                flush_disk(folder)
             tmp = state.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(layers_done=i + 1, layers=len(layers), z=z)))
             os.replace(tmp, state)

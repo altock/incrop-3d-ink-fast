@@ -2,7 +2,7 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The default method, its choice of models and the benchmark are Jamie's. This fork adds:
 
-- **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It has the highest scores here on all four scrolls we tested, and it is the fastest setting.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
+- **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It has the highest scores of all settings of this tool on the four scrolls we tested, and it is the fastest.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile, with villa's own mirror averaging. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--cube-size largest`**: reads cubes of up to 2.5 mm, the most that the 3D Ink prize allows, instead of 2.2 to 2.4 mm. The ink agrees clearly better with the official ink maps on two published lines. It is slower. See [Larger cubes](#larger-cubes).
@@ -25,7 +25,7 @@ Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times 
 
 **Expect less in a long job.** Each timed process ran seven cubes. Over the whole PHerc0841 strip, 219 cubes in one run, `fastest` took 4.0 seconds per cube and the original tool 13.4: 3.3 times faster. That run saved its cubes on a slower disk, which explains about 0.2 seconds of the difference. The original sleeps about 1 second per cube to protect the display driver, and it also checks the GPU's temperature and clears its memory after every cube. The faster modes check the temperature every 20 seconds. The final blending is the same step in every mode. On the slow disk it took 270 seconds, so that job as it ran was 2.6 times faster than the original on a normal disk. On a normal disk, the blending took 56 seconds in another run of `fastest`, which would make the whole job about 3.2 times faster.
 
-The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. The full results are in [timing.json](benchmark/results/timing.json) and [modes.json](benchmark/results/modes.json). Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting reads ink better than another. See [Speed modes](#speed-modes) for the differences.
+The AUCs use all 367 cubes of the benchmark below. `exact` was not scored on its own. The full results are in [timing.json](benchmark/results/timing.json) and [modes.json](benchmark/results/modes.json). Each AUC has a 95% interval of about ±0.05, so this benchmark does not show that any setting in this table reads ink better than another. See [Speed modes](#speed-modes) for the differences.
 
 Everything below is the original README, updated where this fork differs.
 
@@ -76,8 +76,8 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 - **Against `--speed fastest`:** +0.125 (95% interval 0.092 to 0.156) and +0.068 (0.042 to 0.101) on the lines, +0.023 (-0.003 to 0.055) on PHerc1447 and +0.029 (0.001 to 0.060) on PHerc0841. So the gain is clear on the lines and small on the strips. We wrote down the rule for adding the method before we ran our version of it.
 - **Speed:** 2.5 times faster than `--speed fastest`. Both ran on the same six cubes from each of the four scrolls, in alternating order, on an RTX 3070 with nothing else running. The times are medians over the last five cubes of each run, and include reading the scan and saving the cube.
 - **The settings are its author's**, the same for every scroll. They were chosen on labels of the two strips, so expect less than the AUCs here on other scrolls.
-- **Differences from the original:** we use reader-v3, the reader of this tool, instead of its default argus-v3, and we blend the cubes with this tool's window. On a real cube, on the CPU, our copy and the original gave the same ink, bit for bit.
-- **What it needs:** `--umbilicus`, because without a surface model it cannot estimate the scroll centre. It uses cubes of 256 voxels and does not go with `--speed`, `--readings`, `--cube-size` or `--compile`.
+- **Differences from the original:** we use reader-v3, the reader of this tool, instead of its default argus-v3. We blend the cubes with this tool's window, and we divide by the method's weights in each cube, not after blending, which changes the ink very little. On a real cube, on the CPU, our copy and the original gave the same ink, bit for bit.
+- **What it needs:** `--umbilicus`, because without a surface model it cannot estimate the scroll centre. It uses the centre only to decide which side of the papyrus faces outward. For the AUCs on the two strips we gave it the centre that the default method had estimated from many cubes, which a run for the 3D Ink prize could not use. It uses cubes of 256 voxels and does not go with `--speed`, `--readings`, `--cube-size` or `--compile`.
 - **Not tested:** whether people can read more letters with it.
 
 The numbers are in [lift.json](benchmark/results/lift.json) and [other_tests.json](benchmark/results/other_tests.json).
@@ -85,6 +85,8 @@ The numbers are in [lift.json](benchmark/results/lift.json) and [other_tests.jso
 Use the default method to keep the method and the output of the original.
 
 ## Limits
+
+The numbers in this section are for the default method, not for `--method lift`.
 
 - **It does not produce readable text on its own yet.** In AI-assisted readings made before viewing the label shapes, with letter positions already known, one letter was read with confidence on PHerc1447 (of about five) and two on PHerc0841 (of three labelled). They were never next to each other.
 - **It does not always match a published mesh.** Outside the surface model's training regions, PHerc0841 scores 0.038 lower than the mesh [0.005 to 0.086 lower].
@@ -97,7 +99,7 @@ Use the default method to keep the method and the output of the original.
 
 ## Install
 
-Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs of the default method reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`. On December 31 we followed the steps below in an empty folder, on a computer that already had the Ubuntu packages: the tests passed, and six cubes had the same ink as in our older installation, within 0.0000003.
+Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs of the default method reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`. On December 31 we followed the steps below in an empty folder, on a computer that already had the Ubuntu packages except `ninja-build`: the tests passed, and six cubes had the same ink as in our older installation, within 0.0000003.
 
 The first `uv run` compiles three C++ packages of villa. They need a C++23 compiler (g++ 13 or later) and system libraries that uv does not install. On Ubuntu:
 
