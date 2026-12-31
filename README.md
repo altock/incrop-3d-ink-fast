@@ -217,6 +217,10 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `--cube-size largest` | 0.861 | 0.856 | 0.820 | 0.860 | 4.5 / 3.8 |
 | `--cube-size largest --readings 4` | **0.877** | **0.868** | 0.821 | 0.870 | 6.1 / 6.3 |
 
+![Two published lines: the published ink map, and the tool's ink with 256 cubes and with the largest cubes and four readings](larger_cubes.png)
+
+The two lines, inside the boxes around their letters. Each row is scaled from the 5th to the 99.5th percentile of its own ink. The number is the correlation with the published map in the top row. The difference is small to the eye.
+
 - **Lines:** correlation with the official ink map of one published line each. The same ink reader made that map, on a mesh and without the cube limit, so larger cubes are expected to match it better.
 - **Reading: no gain shown.** In a small blind test, an AI model read the 22 letters of these two lines four times each. Of the 88 answers, 39 were right from the largest cubes with four readings, 41 from 256 cubes with one reading and 56 from the official map. The difference of -2 has a 95% interval from -11 to 8, so the test cannot show a small gain or loss.
 - **On 34 other letters:** we also tried this setting on another part of PHerc0841, with letters from the data set [herculaneum-strips](https://huggingface.co/datasets/GreenTomato5/herculaneum-strips) by GreenTomato5. The mean AUC rises from 0.833 to 0.843 (+0.010, 0.004 to 0.016). Those ink labels are mostly an ink model's prediction cut at a threshold, so this is not a check against ink marked by hand. An AI model read each letter twice: 30 of the 68 answers were right, against 28 for 256 cubes with one reading and 60 for the labels themselves. The numbers are in [other_tests.json](benchmark/results/other_tests.json).
