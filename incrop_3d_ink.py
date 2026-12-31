@@ -37,6 +37,7 @@ from scipy import ndimage as ndi
 
 import fast
 import fetch_weights
+import ink3d_lift
 
 SIDE = 256  # cube edge in voxels: 2.21 mm at 8.64 um, 2.40 mm at 9.366 um
 PATCH = 384  # reader input size in pixels
@@ -435,6 +436,27 @@ def process_cube(surface_model, reader, raw, origin, centre, mode=None, readings
         return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
     with fast.deterministic():
         return dict(sheets=np.array(len(sheets[0])), **pack(*splat(ink, *sheets)))
+
+
+def load_lift(reader):
+    """Yupeng Tang's method around the ink reader; see ink3d_lift.py."""
+    return ink3d_lift.Lift(reader.model, dev, amp=dev.type == "cuda", **ink3d_lift.OPTS)
+
+
+def lift_cube(lift, raw, origin, centre):
+    """One cube -> {sheets, mask_bits, values} like process_cube, with load_lift()'s method: ink on all papyrus.
+
+    It finds no separate sheets, so `sheets` is 1, or 0 for a cube with hardly any papyrus.
+    """
+    if np.count_nonzero(raw) < ink3d_lift.MIN_FILL * raw.size:
+        return dict(sheets=np.array(0))
+    centre = np.broadcast_to(np.asarray(centre, np.float64), (SIDE, 2))[SIDE // 2]
+    outward = np.array([0, *(np.array(origin[1:]) + SIDE / 2 - centre)])
+    distance = np.linalg.norm(outward)
+    outward = outward / distance if distance > 1 else np.array([0.0, 0.0, 1.0])
+    ink = lift.one(raw, outward)
+    packed = pack(ink, lift.valid * (torch.from_numpy(raw).to(dev) > 0))
+    return dict(sheets=np.array(1), mask_bits=packed["mask_bits"], values=packed["values"].astype(np.float16))
 
 
 # ---------------------------------------------------------------- files
@@ -849,7 +871,8 @@ def check_settings(out, settings):
     path = out / "settings.json"
     settings = json.loads(json.dumps(settings))
     if path.is_file():
-        before = {"cube": 256, "compile": False, **json.loads(path.read_text())}  # older folders do not name these
+        before = {"method": "sheets", "cube": 256, "compile": False}  # older folders do not name these
+        before |= json.loads(path.read_text())
         changed = [f"{k} ({before.get(k)} -> {v})" for k, v in settings.items() if before.get(k) != v]
         if changed:
             raise SystemExit(f"{out} holds a run with other settings: {'; '.join(changed)}. Use a new --out folder.")
@@ -879,9 +902,15 @@ def parse_args():
     p.add_argument("--box", type=int, nargs=4, metavar=("Y0", "Y1", "X0", "X1"), help="with --z-range: only this part")
     p.add_argument("--keep-cubes", action="store_true", help="with --z-range: keep every cube file (about 25 MB each)")
     p.add_argument(
+        "--method",
+        choices=("sheets", "lift"),
+        default="sheets",
+        help="sheets (default): find sheets with a surface model, then read them. lift: Yupeng Tang's method, without a "
+        "surface model; it needs --umbilicus and takes none of the four options below",
+    )
+    p.add_argument(
         "--speed",
         choices=("original", *fast.MODES),
-        default="exact",
         help="exact (default): same output as original. fast, fastest: faster still, output differs; see README",
     )
     p.add_argument(
@@ -928,6 +957,15 @@ def parse_args():
         p.error("--z-range needs --umbilicus: each cube is read on its own, so no centre is estimated across cubes")
     if (args.box or args.keep_cubes) and not args.z_range:
         p.error("--box and --keep-cubes go with --z-range")
+    if args.method == "lift":
+        given = dict(speed=args.speed, readings=args.readings > 1, compile=args.compile)
+        given["cube-size"] = args.cube_size != "256"
+        if any(given.values()):
+            raise SystemExit("--method lift does not go with " + ", ".join(f"--{k}" for k, v in given.items() if v))
+        if not args.umbilicus:
+            raise SystemExit("--method lift needs --umbilicus: it cannot estimate the scroll centre")
+    else:
+        args.speed = args.speed or "exact"
     if args.cube_size == "largest" and args.voxel_um is None:
         raise SystemExit("--cube-size largest needs the scan's voxel size: give --voxel-um")
     if args.cube_size == "largest" and args.speed != "fastest":
@@ -935,7 +973,8 @@ def parse_args():
     if args.compile and args.speed != "fastest":
         raise SystemExit("--compile goes with --speed fastest")
     args.voxel_um = args.voxel_um or 8.64
-    missing = [str(f) for f in (args.reader, args.surface, args.backbone) if not f.is_file()]
+    args.weights = {k: getattr(args, k) for k in ("reader", "surface", "backbone")[: 1 if args.method == "lift" else 3]}
+    missing = [str(f) for f in args.weights.values() if not f.is_file()]
     if missing:
         p.error("weights not found: " + ", ".join(missing) + ". Run fetch_weights.py first.")
     return args
@@ -994,8 +1033,9 @@ def main():
         centres = read_umbilicus(args.umbilicus, origins, scale, one_cube=bool(args.z_range))
         if any((np.asarray(c) < 0).any() or (np.asarray(c) >= shape[1:]).any() for c in centres.values()):
             print(f"warning: the scroll centre in {args.umbilicus} lies outside the scan. Check its units", flush=True)
-    surface_model = load_surface_model(args.surface, args.backbone)
-    reader = load_reader(args.reader)
+    lift = args.method == "lift"
+    surface_model = None if lift else load_surface_model(args.surface, args.backbone)
+    reader = load_lift(load_reader(args.reader)) if lift else load_reader(args.reader)
     if not args.umbilicus:
         centre = find_centre(args, surface_model, volume, origins)
         print("scroll centre (y, x):", [round(v, 1) for v in centre], flush=True)
@@ -1006,6 +1046,7 @@ def main():
         dict(
             volume=args.volume,
             level=args.level,
+            method=args.method,
             speed=args.speed,
             readings=args.readings,
             device=dev.type,
@@ -1014,7 +1055,7 @@ def main():
             cube=SIDE,
             compile=args.compile,
             centre=used.get("centre_yx") or used["control_points"],
-            weights={f: sha256(getattr(args, f)) for f in ("reader", "surface", "backbone")},
+            weights={k: sha256(f) for k, f in args.weights.items()},
         ),
     )
     if mode:
@@ -1029,7 +1070,8 @@ def main():
         return read_cube(volume, origin, warn=not args.z_range)
 
     todo = list(dict.fromkeys(origins))  # a repeat would be computed again while its file is still being written
-    if mode:
+    quick = bool(mode) or lift  # without the pauses of the original
+    if quick:
         read = ReadAhead(read, todo)
 
     def compute(origin):
@@ -1037,11 +1079,11 @@ def main():
         nonlocal checked
         raw = read(origin)
         empty = empty_octants(raw)
-        if mode and empty == 8:
+        if quick and empty == 8:
             count["empty"] += 1
             return dict(sheets=np.array(0))
         count["partly_empty"] += empty > 0
-        if not mode or time.time() - checked > 20:  # nvidia-smi is slow under WSL
+        if not quick or time.time() - checked > 20:  # nvidia-smi is slow under WSL
             status, checked = wait_until_cool(), time.time()
             if status and count["computed"] % 10 == 0:
                 temperature, power, memory = status
@@ -1050,9 +1092,12 @@ def main():
                         f"cube {count['computed'] + 1} of at most {len(origins)}, {temperature:.0f} C, {power:.0f} W, "
                         f"{memory:.0f} MiB, {time.time() - start:.0f} s\n"
                     )
-        result = process_cube(surface_model, reader, raw, origin, centres[origin[0]], mode, args.readings)
+        if lift:
+            result = lift_cube(reader, raw, origin, centres[origin[0]])
+        else:
+            result = process_cube(surface_model, reader, raw, origin, centres[origin[0]], mode, args.readings)
         count["computed"] += 1
-        if not mode:
+        if not quick:
             gc.collect()
             if dev.type == "cuda":
                 torch.cuda.empty_cache()
@@ -1060,9 +1105,9 @@ def main():
         return result
 
     if args.z_range:
-        run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes, background=bool(mode))
+        run_grid(args.out, origins, shape, args.voxel_um, compute, args.keep_cubes, background=quick)
     else:
-        with OneAtATime(bool(mode)) as save:
+        with OneAtATime(quick) as save:
             for origin in todo:
                 path = cube_path(cubes, origin)
                 if not is_complete(path):

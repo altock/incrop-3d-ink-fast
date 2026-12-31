@@ -18,6 +18,7 @@ import time
 import unittest
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -591,6 +592,75 @@ class CubeSize(unittest.TestCase):
             self.assertEqual(tool.empty_octants(raw), 1)
 
 
+class SlopeReader(torch.nn.Module):
+    """Stands in for the ink reader. Its answer changes if the layers or the picture are turned or mirrored."""
+
+    def forward(self, x):
+        across, along = torch.linspace(-1, 1, 17)[:, None, None], torch.linspace(-1, 1, x.shape[-1])
+        return ((x[:, 0] * across).mean(1) + 0.3 * x[:, 0, 8] + along + 2 * along * along[:, None])[:, None]
+
+
+def bent_sheets(side):
+    """A made-up scan of bent sheets, 14 voxels apart, with an empty corner."""
+    z, y, x = np.meshgrid(*[np.arange(side)] * 3, indexing="ij")
+    depth = x + 0.15 * y + 6 * np.sin(z / 30) + 3 * np.sin(y / 17)
+    scan = 110 + 90 * np.sin(2 * np.pi * depth / 14) + 25 * np.sin(z / 5) * np.sin(y / 7)
+    scan[:20, :30] = 0
+    return scan.clip(0, 255).astype(np.uint8)
+
+
+class Lift(unittest.TestCase):
+    """--method lift, by Yupeng Tang."""
+
+    # Means over blocks of 32 voxels, from ink3d_lift.py of vesuvius-3d-ink at ed4f05e with the same scan and reader
+    INK = """0.18892 0.20587 0.19614 0.46343 0.49576 0.46993 0.43371 0.46076 0.43162 0.46357 0.49649 0.4716
+        0.48227 0.5077 0.45816 0.48049 0.49639 0.45642 0.40561 0.45039 0.43373 0.46514 0.49538 0.46667
+        0.49159 0.51868 0.48145"""
+    VALID = """0.40741 0.43282 0.40286 0.95596 0.98413 0.94645 0.94124 0.96796 0.93269 0.94533 0.98951 0.9531
+        0.95331 1.0 0.93833 0.94771 0.98463 0.95074 0.87681 0.96676 0.93306 0.94562 0.98431 0.95365 0.93354
+        0.96966 0.93558"""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(tool, "dev", torch.device("cpu")))
+        self.addCleanup(tool.set_side, 256)
+        tool.set_side(96)
+
+    def test_same_ink_as_the_original(self):
+        import ink3d_lift
+
+        lift = ink3d_lift.Lift(SlopeReader(), "cpu", amp=False, **ink3d_lift.OPTS)
+        ink = lift.one(bent_sheets(96), np.array([0, 0.6, 0.8]))
+        for name, got, expected in (("ink", ink, self.INK), ("valid", lift.valid, self.VALID)):
+            got = torch.nn.functional.avg_pool3d(got[None, None], 32).flatten().numpy()
+            np.testing.assert_allclose(got, np.array(expected.split(), float), atol=2e-3, err_msg=name)  # rounding differs with the number of threads
+
+    def test_a_cube_file_holds_that_ink(self):
+        """Outward is from the scroll centre to the middle of the cube, at the height of its middle slice. Only the side counts."""
+        reader, raw = tool.load_lift(SimpleNamespace(model=SlopeReader())), bent_sheets(96)
+        beyond = 25 * (45 - np.arange(96))  # one centre per slice: at slice 0 on the other side of the cube
+        centre = np.array([1048, 2048]) + beyond[:, None] * np.array([0.6, 0.8])
+        result = tool.lift_cube(reader, raw, (500, 1000, 2000), centre)
+        tool.save_atomic(tool.cube_path(self.enterContext(tempfile.TemporaryDirectory()), (500, 1000, 2000)), result)
+        mask = np.unpackbits(result["mask_bits"]).astype(bool).reshape(96, 96, 96)
+        self.assertFalse(mask[raw == 0].any())  # 0 in the output means: no papyrus here
+        ink = np.zeros(mask.shape, np.float32)
+        ink[mask] = result["values"]
+        expected = reader.one(raw, np.array([0, 0.6, 0.8])) / reader.valid.clamp_min(1e-6)
+        np.testing.assert_allclose(ink[mask], expected.numpy()[mask], atol=1e-3)
+        self.assertGreater(mask.mean(), 0.8)
+
+    def test_hardly_any_papyrus(self):
+        reader, raw = tool.load_lift(SimpleNamespace(model=SlopeReader())), np.zeros((96,) * 3, np.uint8)
+        raw[:10, :10, :10] = 99
+        self.assertEqual(int(tool.lift_cube(reader, raw, (0, 0, 0), [500, 500])["sheets"]), 0)
+        raw[:, :, :20] = 99  # no texture, so no direction of the sheets
+        self.assertTrue(np.isfinite(tool.lift_cube(reader, raw, (0, 0, 0), [500, 500]).get("values", 0)).all())
+
+    def test_a_cube_on_the_scroll_centre(self):
+        result = tool.lift_cube(tool.load_lift(SimpleNamespace(model=SlopeReader())), bent_sheets(96), (0, 0, 0), [48, 48])
+        self.assertTrue(np.isfinite(result["values"]).all())
+
+
 class CommandLine(unittest.TestCase):
     """main() with made-up models and scans."""
 
@@ -603,6 +673,7 @@ class CommandLine(unittest.TestCase):
             (self.root / name).write_text(name)
         self.levels = {"0": np.full((1024, 512, 512), 9, np.uint8), "1": np.full((512, 256, 256), 9, np.uint8)}
         self.centres, self.readings, self.shapes = {}, None, set()
+        self.lifted = []
 
     def umbilicus(self, **data):
         path = self.root / f"umbilicus{len(list(self.root.glob('umb*')))}.json"
@@ -619,9 +690,15 @@ class CommandLine(unittest.TestCase):
             self.shapes, self.mode = self.shapes | {raw.shape}, mode
             return fake_cube(origin) if tool.SIDE == 256 else dict(sheets=np.array(0))
 
+        def lift_cube(reader, raw, origin, centre):
+            self.lifted.append(origin)
+            return fake_cube(origin)
+
         printed = io.StringIO()
         with (
             mock.patch.object(sys, "argv", argv),
+            mock.patch.object(tool, "lift_cube", lift_cube, create=True),
+            mock.patch.object(tool, "load_lift", lambda *a: None, create=True),
             mock.patch.object(tool, "load_surface_model", lambda *a: None),
             mock.patch.object(tool, "load_reader", lambda *a: None),
             mock.patch.object(tool, "process_cube", process_cube),
@@ -730,6 +807,28 @@ class CommandLine(unittest.TestCase):
         self.refused("fastest", *cube, "--compile", out="b")
         self.main(*cube, "--speed", "fastest", "--compile", out="c")
         compiled.assert_called_once()
+
+    def test_lift(self):
+        cube = ("--origin", "0", "0", "0", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
+        self.main(*cube)
+        self.assertEqual(self.lifted, [])  # unless asked
+        settings = json.loads((self.root / "out/settings.json").read_text())
+        self.assertEqual(settings.pop("method"), "sheets")
+        (self.root / "out/settings.json").write_text(json.dumps(settings))
+        self.main(*cube)  # a folder from before this option stays valid
+        lift = ("--method", "lift")
+        self.refused("method", *cube, *lift)
+        for name in ("surface", "backbone"):  # it needs neither
+            (self.root / name).unlink()
+        self.centres = {}
+        self.main("--z-range", "0", "512", "--umbilicus", cube[-1], *lift, out="a")
+        self.assertIn((128, 0, 0), self.lifted)
+        self.assertEqual(self.centres, {})  # the other method did not run
+        self.assertTrue(files(self.root / "a/ink.zarr"))
+        self.refused("--umbilicus", "--origin", "0", "0", "0", *lift, out="b")
+        for other in (("--speed", "fastest"), ("--readings", "4"), ("--cube-size", "largest"), ("--compile",)):
+            with self.subTest(other):
+                self.refused(other[0], *cube, *lift, *other, out="c")
 
     def test_other_settings_need_another_folder(self):
         one, two = self.umbilicus(centre_yx=[1, 2]), self.umbilicus(centre_yx=[1, 3])
