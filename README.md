@@ -64,9 +64,9 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 
 | | Line of PHerc0343 | Line of PHerc0306B | AUC PHerc1447 | AUC PHerc0841 | Seconds per cube |
 |---|---|---|---|---|---|
-| **This tool, `--method lift`** | **0.942** | **0.904** | **0.836** | **0.887** | @LIFT@ |
-| This tool, `--speed fastest --cube-size largest --readings 4` | 0.877 | 0.868 | 0.821 | 0.870 | 5.3, or 4.3 with `--compile` |
-| This tool, `--speed fastest` | 0.817 | 0.836 | 0.812 | 0.858 | 3.0, or 2.5 with `--compile` |
+| **This tool, `--method lift`** | **0.942** | **0.904** | **0.836** | **0.887** | **1.2** |
+| This tool, `--speed fastest --cube-size largest --readings 4` | 0.877 | 0.868 | 0.821 | 0.870 | 5.3, or 4.3 with `--compile` (earlier test) |
+| This tool, `--speed fastest` | 0.817 | 0.836 | 0.812 | 0.858 | 3.1, or 2.5 with `--compile` (earlier test) |
 | `vesuvius-3d-ink` itself at `ed4f05e`, with our reader | 0.942 | 0.904 | 0.836 | 0.884 | 1.1, without reading the scan and saving |
 
 ![Two published lines: the published ink map, the tool's ink with --speed fastest, and with --method lift](lift.png)
@@ -74,6 +74,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 - **How it works:** it takes the direction of the papyrus from the texture of the scan, lays a stack of curved surfaces through the cube, reads 17 layers around each surface with the ink reader, and writes the ink back between the surfaces. It does not separate the sheets.
 - **The lines** are the correlation with a published ink map, as explained under [Larger cubes](#larger-cubes). The same ink reader made that map, on a mesh. In the picture, each row is scaled from the 5th to the 99.5th percentile of its own ink.
 - **Against `--speed fastest`:** +0.125 (95% interval 0.092 to 0.156) and +0.068 (0.042 to 0.101) on the lines, +0.023 (-0.003 to 0.055) on PHerc1447 and +0.029 (0.001 to 0.060) on PHerc0841. So the gain is clear on the lines and small on the strips. We wrote down the rule for adding the method before we ran our version of it.
+- **Speed:** 2.5 times faster than `--speed fastest`. Both ran on the same six cubes from each of the four scrolls, in alternating order, on an RTX 3070 with nothing else running. The times are medians over the last five cubes of each run, and include reading the scan and saving the cube.
 - **The settings are its author's**, the same for every scroll. They were chosen on labels of the two strips, so expect less than the AUCs here on other scrolls.
 - **Differences from the original:** we use reader-v3, the reader of this tool, instead of its default argus-v3, and we blend the cubes with this tool's window. On a real cube, on the CPU, our copy and the original gave the same ink, bit for bit.
 - **What it needs:** `--umbilicus`, because without a surface model it cannot estimate the scroll centre. It uses cubes of 256 voxels and does not go with `--speed`, `--readings`, `--cube-size` or `--compile`.
