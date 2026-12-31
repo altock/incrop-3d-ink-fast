@@ -1,6 +1,6 @@
 # incrop-3d-ink-fast: 3D ink from small CT crops, without a mesh, faster
 
-This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
+This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The default method, its choice of models and the benchmark are Jamie's. This fork adds:
 
 - **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It has the highest scores here on all four scrolls we tested, and it is the fastest setting.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
@@ -31,7 +31,7 @@ Everything below is the original README, updated where this fork differs.
 
 ---
 
-Finds ink in 8-9.4 um scans of Herculaneum scrolls using nothing but a 256^3 crop of raw CT (2.2-2.4 mm). It predicts the papyrus surface inside the crop, separates the sheets, flattens each one, reads it with an existing 2D ink model, and writes the ink back in 3D.
+Finds ink in 8-9.4 um scans of Herculaneum scrolls using nothing but a 256^3 crop of raw CT (2.2-2.4 mm). It predicts the papyrus surface inside the crop, separates the sheets, flattens each one, reads it with an existing 2D ink model, and writes the ink back in 3D. This is the default method; `--method lift` [works differently](#yupeng-tangs-method---method-lift).
 
 **No mesh, no segmentation and no new training.** It joins public models that were not built to work together.
 
@@ -96,7 +96,7 @@ Use the default method to keep the method and the output of the original.
 
 ## Install
 
-Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`. On December 31 we followed the steps below in an empty folder, on a computer that already had the Ubuntu packages: the tests passed, and six cubes had the same ink as in our older installation, within 0.0000003.
+Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs of the default method reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`. On December 31 we followed the steps below in an empty folder, on a computer that already had the Ubuntu packages: the tests passed, and six cubes had the same ink as in our older installation, within 0.0000003.
 
 The first `uv run` compiles three C++ packages of villa. They need a C++23 compiler (g++ 13 or later) and system libraries that uv does not install. On Ubuntu:
 
@@ -153,7 +153,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 | `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most two cubes |
 
 - **A z-range:** see [Cover a z-range](#cover-a-z-range).
-- **Scroll centre:** it only decides which side of each sheet is the recto. It is estimated from the predicted surfaces, so it needs cubes that see the scroll from different directions. For one or two cubes, pass `--umbilicus`. An estimate from many cubes does not fit the rule of the 3D Ink prize that each cube is read on its own: use `--umbilicus` there too.
+- **Scroll centre:** it only decides which side of each sheet is the recto. By default it is estimated from the predicted surfaces, which needs cubes that see the scroll from different directions. For one or two cubes, and always with `--method lift`, pass `--umbilicus`. An estimate from many cubes does not fit the rule of the 3D Ink prize that each cube is read on its own: use `--umbilicus` there too.
 - **Overlap:** space the cubes 128 voxels apart for smooth blending.
 - **Reserved regions:** the tool refuses the top third of the 13 prize scans unless you pass `--allow-reserved`. It knows a scan by its id or its shape, at any `--level`. **It does not know the second scans** (ids that start with `20261223`) that the prize page now lists for ten of these scrolls. The same physical region is reserved there, at other z positions: check that yourself.
 - **Missing data:** it warns when part of a cube is all zeros.
@@ -191,7 +191,7 @@ So we measured no loss of accuracy with `fastest` on these strips, but its outpu
 - **Background work:** in every mode except `original`, the tool reads the next cube and saves the last one while the GPU works. If the computer stops, you lose at most two cubes: the one being saved and the one being computed.
 - One output folder holds one mode. The tool refuses to mix them.
 
-**`--readings 4`** goes with any mode. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. What we measured with `--speed fastest`:
+**`--readings 4`** goes with any `--speed`. The ink reader then reads every tile four times: as it is, mirrored each way, and mirrored both ways. The tool keeps the mean. What we measured with `--speed fastest`:
 
 - On one published line each of PHerc0343 and PHerc0306B, the ink agrees better with the official ink map: correlation 0.836 against 0.817 for one reading, and 0.851 against 0.836. The same ink reader made that map, on a mesh and without the cube limit. So this is agreement with another ink map, not a test of whether people can read more. The ink reader was trained on PHerc0343P, which the Vesuvius open data lists as a separate fragment with its own scans, and not on this scan of PHerc0343. We do not know whether the two once belonged to the same roll.
 - Against the ink labels of the two strips, the gain is not clear, as the table shows.
@@ -277,7 +277,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
     --origin 13824 2432 2304 --out out/ --device cpu
 ```
 
-What to expect on a CPU, from a test on an 8-core Linux machine with 16 GB of RAM (CPU builds of torch and torchvision, villa `f182f60`):
+What to expect of the default method on a CPU, from a test on an 8-core Linux machine with 16 GB of RAM (CPU builds of torch and torchvision, villa `f182f60`):
 
 - Each 256^3 cube took about 6-16 minutes, against about 10.9 s per cube on a laptop RTX 5070 Ti. The machine was shared with other jobs, so wall times varied.
 - Peak memory was about 4.1-4.2 GB of RAM.

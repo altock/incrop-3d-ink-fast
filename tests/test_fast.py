@@ -161,7 +161,7 @@ class RunGrid(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        flush = mock.patch.object(tool, "flush_disk", lambda: None)  # slow on a busy disk, and no test can see it
+        flush = mock.patch.object(tool, "flush_disk", lambda folder: None)  # slow on a busy disk, and no test can see it
         flush.start()
         self.addCleanup(flush.stop)
         self.origins = tool.grid(SHAPE, (0, 600))  # the last layer is not on the 128 grid
@@ -298,6 +298,24 @@ class SplitSheets(unittest.TestCase):
             small = self.sheets((0.1, 0.95, 0.3), 17, 48)
             self.assertIsNone(tool.split_sheets(*small))  # every sheet is under MIN_AREA
             self.assertIsNone(tool.split_sheets_fast(*small))
+
+
+class FlushDisk(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "only Linux can flush one file system")
+    def test_does_not_wait_for_other_disks(self):
+        """os.sync() waits for every disk of the computer: a network drive that does not answer would stop the run."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tool.os, "sync") as every_disk:
+            out = Path(folder)
+            (out / "cubes").mkdir()
+            tool.run_grid(out, [(0, 0, 0)], (256, 256, 256), 8.64, fake_cube)
+            self.assertTrue((out / "progress.json").is_file())
+        every_disk.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux reports it")
+    def test_a_failed_flush_stops_the_run(self):
+        with mock.patch.object(tool.ctypes, "CDLL") as libc, self.assertRaises(OSError):
+            libc.return_value.syncfs.return_value = -1
+            tool.flush_disk(".")
 
 
 class RunGridInBackground(RunGrid):
@@ -620,6 +638,10 @@ class Lift(unittest.TestCase):
         0.95331 1.0 0.93833 0.94771 0.98463 0.95074 0.87681 0.96676 0.93306 0.94562 0.98431 0.95365 0.93354
         0.96966 0.93558"""
 
+    BACK = """0.17844 0.19351 0.18591 0.46789 0.49779 0.46973 0.49066 0.51593 0.48474 0.45879 0.49436 0.4725
+        0.48941 0.50286 0.47231 0.47672 0.48774 0.44542 0.46184 0.50827 0.50042 0.45768 0.4981 0.48075
+        0.42657 0.46173 0.43826"""  # ink, seen from the other side
+
     def setUp(self):
         self.enterContext(mock.patch.object(tool, "dev", torch.device("cpu")))
         self.addCleanup(tool.set_side, 256)
@@ -629,10 +651,26 @@ class Lift(unittest.TestCase):
         import ink3d_lift
 
         lift = ink3d_lift.Lift(SlopeReader(), "cpu", amp=False, **ink3d_lift.OPTS)
+        back = lift.one(bent_sheets(96), np.array([0, -0.6, -0.8]))  # first, so that a trace of it would show in the next
         ink = lift.one(bent_sheets(96), np.array([0, 0.6, 0.8]))
-        for name, got, expected in (("ink", ink, self.INK), ("valid", lift.valid, self.VALID)):
+        for name, got, expected in (("back", back, self.BACK), ("ink", ink, self.INK), ("valid", lift.valid, self.VALID)):
             got = torch.nn.functional.avg_pool3d(got[None, None], 32).flatten().numpy()
             np.testing.assert_allclose(got, np.array(expected.split(), float), atol=2e-3, err_msg=name)  # rounding differs with the number of threads
+
+    def test_the_settings_are_the_authors(self):
+        """The scores are those of these settings. A small made-up cube does not show most of them."""
+        author = dict(flip_w=True, mirror=False, rot180=True, step=4, tile=256, anch=0.03, weigh=True, smax=96, cg=30, fmad=True)
+        self.assertEqual((tool.ink3d_lift.OPTS, tool.ink3d_lift.MIN_FILL), (author, 0.05))
+
+    def test_nothing_passes_from_one_cube_to_the_next(self):
+        half = bent_sheets(96)
+        half[:, :, 40:] = 0
+        reader = tool.load_lift(SimpleNamespace(model=SlopeReader()))
+        alone = tool.lift_cube(reader, half, (0, 0, 0), [500, 500])
+        tool.lift_cube(reader, bent_sheets(96), (0, 0, 0), [500, 500])
+        after = tool.lift_cube(reader, half, (0, 0, 0), [500, 500])
+        for name in alone:
+            np.testing.assert_array_equal(after[name], alone[name])
 
     def test_a_cube_file_holds_that_ink(self):
         """Outward is from the scroll centre to the middle of the cube, at the height of its middle slice. Only the side counts."""
@@ -668,8 +706,10 @@ class Lift(unittest.TestCase):
             tool.lift_cube(reader, bent_sheets(96), (128, 0, 0), [500, 500])
 
     def test_a_cube_on_the_scroll_centre(self):
-        result = tool.lift_cube(tool.load_lift(SimpleNamespace(model=SlopeReader())), bent_sheets(96), (0, 0, 0), [48, 48])
-        self.assertTrue(np.isfinite(result["values"]).all())
+        """It has no outward side, so any fixed one will do: +x, as in the original."""
+        reader = tool.load_lift(SimpleNamespace(model=SlopeReader()))
+        result, right = (tool.lift_cube(reader, bent_sheets(96), (0, 0, 0), [48, x]) for x in (48, -500))
+        np.testing.assert_array_equal(result["values"], right["values"])
 
 
 class CommandLine(unittest.TestCase):
@@ -684,7 +724,7 @@ class CommandLine(unittest.TestCase):
             (self.root / name).write_text(name)
         self.levels = {"0": np.full((1024, 512, 512), 9, np.uint8), "1": np.full((512, 256, 256), 9, np.uint8)}
         self.centres, self.readings, self.shapes = {}, None, set()
-        self.lifted = []
+        self.lifted = {}
 
     def umbilicus(self, **data):
         path = self.root / f"umbilicus{len(list(self.root.glob('umb*')))}.json"
@@ -702,7 +742,7 @@ class CommandLine(unittest.TestCase):
             return fake_cube(origin) if tool.SIDE == 256 else dict(sheets=np.array(0))
 
         def lift_cube(reader, raw, origin, centre):
-            self.lifted.append(origin)
+            self.lifted[origin] = np.broadcast_to(centre, (tool.SIDE, 2))[128].tolist()
             return fake_cube(origin)
 
         printed = io.StringIO()
@@ -822,7 +862,7 @@ class CommandLine(unittest.TestCase):
     def test_lift(self):
         cube = ("--origin", "0", "0", "0", "--umbilicus", self.umbilicus(centre_yx=[1, 2]))
         self.main(*cube)
-        self.assertEqual(self.lifted, [])  # unless asked
+        self.assertEqual(self.lifted, {})  # unless asked
         settings = json.loads((self.root / "out/settings.json").read_text())
         self.assertEqual(settings.pop("method"), "sheets")
         (self.root / "out/settings.json").write_text(json.dumps(settings))
@@ -832,12 +872,14 @@ class CommandLine(unittest.TestCase):
         for name in ("surface", "backbone"):  # it needs neither
             (self.root / name).unlink()
         self.centres = {}
-        printed = self.main("--z-range", "0", "512", "--umbilicus", cube[-1], *lift, out="a")
+        slanted = self.umbilicus(control_points=[dict(z=0, y=0, x=400), dict(z=1024, y=1024, x=400)])
+        printed = self.main("--z-range", "0", "512", "--umbilicus", slanted, *lift, out="a")
         self.assertIn("128 voxels more", printed)  # the ends of the range are only partly covered
-        self.assertIn((128, 0, 0), self.lifted)
+        self.assertEqual((self.lifted[0, 0, 0], self.lifted[256, 0, 0]), ([128, 400], [384, 400]))
         self.assertEqual(self.centres, {})  # the other method did not run
         self.assertTrue(files(self.root / "a/ink.zarr"))
         self.refused("--umbilicus", "--origin", "0", "0", "0", *lift, out="b")
+        self.refused("2.5 mm", *cube, *lift, "--voxel-um", "9.8", out="b")
         for other in (("--speed", "fastest"), ("--readings", "4"), ("--cube-size", "largest"), ("--compile",)):
             with self.subTest(other):
                 self.refused(other[0], *cube, *lift, *other, out="c")

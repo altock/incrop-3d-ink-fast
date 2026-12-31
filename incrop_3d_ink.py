@@ -17,6 +17,7 @@ for _name in ("OMP_NUM_THREADS", "NUMBA_NUM_THREADS"):
     os.environ.setdefault(_name, "6")  # must be set before numpy, torch and numba load
 
 import argparse
+import ctypes
 import gc
 import hashlib
 import heapq
@@ -697,9 +698,21 @@ def grid(shape, z_range, box=None):
     return [(z, y, x) for z in axes[0] for y in axes[1] for x in axes[2]]
 
 
-def flush_disk():
-    """Wait until everything written so far is on the disk, where the system can do that."""
-    getattr(os, "sync", lambda: None)()
+def flush_disk(folder):
+    """Wait until everything written so far is on the disk that holds `folder`, where the system can do that.
+
+    os.sync() would wait for every disk of the computer, also for a network drive that does not answer.
+    """
+    if sys.platform != "linux":
+        getattr(os, "sync", lambda: None)()
+        return
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        if ctypes.CDLL(None, use_errno=True).syncfs(handle):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(folder))
+    finally:
+        os.close(handle)
 
 
 def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False, background=False):
@@ -740,11 +753,11 @@ def run_grid(out, origins, shape, voxel_um, compute, keep_cubes=False, backgroun
         """Blend the chunks that no later layer touches, note the layer as done, and delete what nothing needs."""
         if i >= done:
             write_chunks(zarr, cubes, {c: near for c, near in users.items() if last_layer[c] == z})
-            flush_disk()
+            flush_disk(out)
             tmp = state.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(layers_done=i + 1, layers=len(layers), z=z)))
             os.replace(tmp, state)
-            flush_disk()
+            flush_disk(out)
             print(f"layer {i + 1}/{len(layers)} (z {z}) written", flush=True)
         if not keep_cubes:
             for origin in (o for o, last in last_chunk.items() if last == z):
@@ -967,6 +980,8 @@ def parse_args():
             raise SystemExit("--method lift does not go with " + ", ".join(f"--{k}" for k, v in given.items() if v))
         if not args.umbilicus:
             raise SystemExit("--method lift needs --umbilicus: it cannot estimate the scroll centre")
+        if SIDE * (args.voxel_um or 0) > 2500:
+            raise SystemExit(f"--method lift reads {SIDE} voxels a side, more than 2.5 mm at {args.voxel_um} um per voxel")
     else:
         args.speed = args.speed or "exact"
     if args.cube_size == "largest" and args.voxel_um is None:
