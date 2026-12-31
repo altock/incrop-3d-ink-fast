@@ -637,7 +637,8 @@ class Lift(unittest.TestCase):
     def test_a_cube_file_holds_that_ink(self):
         """Outward is from the scroll centre to the middle of the cube, at the height of its middle slice. Only the side counts."""
         reader, raw = tool.load_lift(SimpleNamespace(model=SlopeReader())), bent_sheets(96)
-        beyond = 25 * (45 - np.arange(96))  # one centre per slice: at slice 0 on the other side of the cube
+        # One centre per slice, on the other side at slice 0. At the middle slice it lies between the cube's corner and middle
+        beyond = 10 * (45 - np.arange(96))
         centre = np.array([1048, 2048]) + beyond[:, None] * np.array([0.6, 0.8])
         result = tool.lift_cube(reader, raw, (500, 1000, 2000), centre)
         tool.save_atomic(tool.cube_path(self.enterContext(tempfile.TemporaryDirectory()), (500, 1000, 2000)), result)
@@ -654,7 +655,17 @@ class Lift(unittest.TestCase):
         raw[:10, :10, :10] = 99
         self.assertEqual(int(tool.lift_cube(reader, raw, (0, 0, 0), [500, 500])["sheets"]), 0)
         raw[:, :, :20] = 99  # no texture, so no direction of the sheets
-        self.assertTrue(np.isfinite(tool.lift_cube(reader, raw, (0, 0, 0), [500, 500]).get("values", 0)).all())
+        result = tool.lift_cube(reader, raw, (0, 0, 0), [500, 500])
+        self.assertEqual(int(result["sheets"]), 1)  # a fifth of the cube is enough
+        self.assertTrue(np.isfinite(result["values"]).all())
+
+    def test_invalid_numbers_stop_the_run(self):
+        """Blended, they would erase the ink of the neighbouring cubes without a word."""
+        broken = lambda x: torch.full((len(x), 1, 256, 256), float("nan"))  # noqa: E731
+        reader = tool.load_lift(SimpleNamespace(model=SlopeReader()))
+        reader.nets = [broken]
+        with self.assertRaisesRegex(SystemExit, r"\(128, 0, 0\)"):
+            tool.lift_cube(reader, bent_sheets(96), (128, 0, 0), [500, 500])
 
     def test_a_cube_on_the_scroll_centre(self):
         result = tool.lift_cube(tool.load_lift(SimpleNamespace(model=SlopeReader())), bent_sheets(96), (0, 0, 0), [48, 48])
@@ -821,7 +832,8 @@ class CommandLine(unittest.TestCase):
         for name in ("surface", "backbone"):  # it needs neither
             (self.root / name).unlink()
         self.centres = {}
-        self.main("--z-range", "0", "512", "--umbilicus", cube[-1], *lift, out="a")
+        printed = self.main("--z-range", "0", "512", "--umbilicus", cube[-1], *lift, out="a")
+        self.assertIn("128 voxels more", printed)  # the ends of the range are only partly covered
         self.assertIn((128, 0, 0), self.lifted)
         self.assertEqual(self.centres, {})  # the other method did not run
         self.assertTrue(files(self.root / "a/ink.zarr"))

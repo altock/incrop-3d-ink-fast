@@ -2,6 +2,7 @@
 
 This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-3d-ink) by Jamie McAllister. The method, the choice of models and the benchmark are Jamie's. This fork adds:
 
+- **`--method lift`** (new, December 31): Yupeng Tang's method from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink), with the reader of this tool and in this tool's command. **It is the most accurate and the fastest setting here.** It needs no surface model. The default is still the method of the original. See [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 - **`--speed`**: with `fastest`, the same models run 3 to 4 times faster on the same GPU. The default, `exact`, finds the same sheets as the original, with ink values that differ by less than 0.0000005. The original's own values vary almost that much from run to run. We compared 62 of the 367 benchmark cubes.
 - **`--readings 4`**: averages four mirrored readings of every tile, with villa's own mirror averaging. It is slower. The ink agrees slightly better with the official ink maps on two published lines; against human labels the gain is not clear.
 - **`--cube-size largest`**: reads cubes of up to 2.5 mm, the most that the 3D Ink prize allows, instead of 2.2 to 2.4 mm. The ink agrees clearly better with the official ink maps on two published lines. It is slower. See [Larger cubes](#larger-cubes).
@@ -18,7 +19,7 @@ This is a fork of [Grudgeboy/incrop-3d-ink](https://github.com/Grudgeboy/incrop-
 
 Measured on an RTX 3070 desktop under WSL2 with nothing else running. The times are medians over 24 cubes, 12 from each strip. Every setting ran on the same cubes, in rotating order. They include reading the scan and saving the cube. They leave out the first cube of each run, loading the models, and the final blending into one Zarr. Larger cubes were timed separately: see [Larger cubes](#larger-cubes).
 
-**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. We compared both versions on another set of 24 cubes, six from each of four scrolls. `fastest` wrote the same files, bit for bit, and went from 3.3 to 3.0 seconds per cube (1.12 times faster). The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away. The first cube of each run is not timed ([speedups.json](benchmark/results/speedups.json)). The other tables and the text here still show the older times, except under [Compiling](#compiling) and [Compared with vesuvius-3d-ink](#compared-with-vesuvius-3d-ink). You can continue a run that an older version started; with `--readings 4`, its later cubes then differ by up to that 0.0005.
+**Newer than this table:** the tool now reads the next cube and saves the last one while the GPU works, splits the surface into sheets in fewer steps and, in `fast` and `fastest`, reads the four mirrored views together. We compared both versions on another set of 24 cubes, six from each of four scrolls. `fastest` wrote the same files, bit for bit, and went from 3.3 to 3.0 seconds per cube (1.12 times faster). The largest cubes with four readings went from 6.2 to 5.3 seconds (1.17 times), with the same voxels and no ink value more than 0.0005 away. The first cube of each run is not timed ([speedups.json](benchmark/results/speedups.json)). The other tables and the text here still show the older times, except under [Compiling](#compiling) and [Yupeng Tang's method](#yupeng-tangs-method---method-lift). You can continue a run that an older version started; with `--readings 4`, its later cubes then differ by up to that 0.0005.
 
 **Other scrolls:** we also ran the untouched original tool against `fastest` on six cubes from each of four scrolls and timed the last five. `fastest` was 4.1 times faster on PHerc1447 and 4.0 times on PHerc0841, PHerc0343 and PHerc0306B ([four_scrolls.json](benchmark/results/four_scrolls.json)). We checked accuracy against ink labels on the first two only.
 
@@ -47,23 +48,40 @@ AUC for telling inked from blank papyrus (0.5 = chance). Every method gets the s
 | **This tool, no mesh** | **0.81** [0.78, 0.84] | **0.86** [0.82, 0.89] |
 | Same 2D reader on the published mesh, same cubes | 0.81 [0.78, 0.84] | 0.88 [0.84, 0.92] |
 
-Brackets are 95% intervals. Against the best public 3D result when the original was released (December 13, 2026), the gain was +0.27 [0.23, 0.30] on PHerc1447 and +0.28 [0.21, 0.36] on PHerc0841. A newer tool does better: see [Compared with vesuvius-3d-ink](#compared-with-vesuvius-3d-ink).
+Brackets are 95% intervals. Against the best public 3D result when the original was released (December 13, 2026), the gain was +0.27 [0.23, 0.30] on PHerc1447 and +0.28 [0.21, 0.36] on PHerc0841. `--method lift` does better: see [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 
 stos was trained on 2.4 um scans, so 8-9 um input is outside its intended range. Lift9 v11a is a fine-tune made for this resolution.
 
-### Compared with vesuvius-3d-ink
+### Yupeng Tang's method: `--method lift`
 
-[vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink) by Yupeng Tang, first released on December 23, 2026, also finds ink without a mesh, and it needs no surface model. In our test it is faster and more accurate than this tool:
+[vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink) by Yupeng Tang, first released on December 23, 2026, also finds ink without a mesh, and it needs no surface model. It was more accurate and faster than this tool, so we added the method, with credit and under its MIT licence:
+
+```bash
+uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
+    --volume /path/to/scan.zarr --voxel-um 9.366 --umbilicus umbilicus.json \
+    --z-range 13568 14080 --box 2304 3072 2176 2944 --method lift --out out/
+```
 
 | | Line of PHerc0343 | Line of PHerc0306B | AUC PHerc1447 | AUC PHerc0841 | Seconds per cube |
 |---|---|---|---|---|---|
-| `vesuvius-3d-ink` at `ed4f05e` | **0.942** | **0.904** | **0.836** | **0.884** | 1.1, without reading the scan and saving |
+| **This tool, `--method lift`** | **0.942** | **0.904** | **0.836** | **0.887** | @LIFT@ |
 | This tool, `--speed fastest --cube-size largest --readings 4` | 0.877 | 0.868 | 0.821 | 0.870 | 5.3, or 4.3 with `--compile` |
 | This tool, `--speed fastest` | 0.817 | 0.836 | 0.812 | 0.858 | 3.0, or 2.5 with `--compile` |
+| `vesuvius-3d-ink` itself at `ed4f05e`, with our reader | 0.942 | 0.904 | 0.836 | 0.884 | 1.1, without reading the scan and saving |
 
-We ran it on the same RTX 3070 with the settings of its author, including its cubes of 256 voxels, but with reader-v3, the reader of this tool, instead of its default argus-v3. The lines are the correlation with a published ink map, as explained under [Larger cubes](#larger-cubes). Its lead over our largest cubes with one reading is clear on the two lines and not on the two strips. Its author chose its settings on labels of the two strips; ours was picked on the two lines. The numbers are in [other_tests.json](benchmark/results/other_tests.json).
+![Two published lines: the published ink map, the tool's ink with --speed fastest, and with --method lift](lift.png)
 
-Use this tool to keep the method and the output of the original.
+- **How it works:** it takes the direction of the papyrus from the texture of the scan, lays a stack of curved surfaces through the cube, reads 17 layers around each surface with the ink reader, and writes the ink back between the surfaces. It does not separate the sheets.
+- **The lines** are the correlation with a published ink map, as explained under [Larger cubes](#larger-cubes). The same ink reader made that map, on a mesh. In the picture, each row is scaled from the 5th to the 99.5th percentile of its own ink.
+- **Against `--speed fastest`:** +0.125 (95% interval 0.092 to 0.156) and +0.068 (0.042 to 0.101) on the lines, +0.023 (-0.003 to 0.055) on PHerc1447 and +0.029 (0.001 to 0.060) on PHerc0841. So the gain is clear on the lines and small on the strips. We wrote down the rule for adding the method before we ran our version of it.
+- **The settings are its author's**, the same for every scroll. They were chosen on labels of the two strips, so expect less than the AUCs here on other scrolls.
+- **Differences from the original:** we use reader-v3, the reader of this tool, instead of its default argus-v3, and we blend the cubes with this tool's window. On a real cube, on the CPU, our copy and the original gave the same ink, bit for bit.
+- **What it needs:** `--umbilicus`, because without a surface model it cannot estimate the scroll centre. It uses cubes of 256 voxels and does not go with `--speed`, `--readings`, `--cube-size` or `--compile`.
+- **Not tested:** whether people can read more letters with it.
+
+The numbers are in [lift.json](benchmark/results/lift.json) and [other_tests.json](benchmark/results/other_tests.json).
+
+Use the default method to keep the method and the output of the original.
 
 ## Limits
 
@@ -78,7 +96,7 @@ Use this tool to keep the method and the output of the original.
 
 ## Install
 
-Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`.
+Needs Linux, an NVIDIA GPU, [uv](https://docs.astral.sh/uv/) and [villa](https://github.com/ScrollPrize/villa). Our runs reserved about 4 GB of GPU memory. Tested on Ubuntu 24.04 under WSL2 with villa commit `f182f60`. On December 31 we followed the steps below in an empty folder, on a computer that already had the Ubuntu packages: the tests passed, and six cubes had the same ink as in our older installation, within 0.0000003.
 
 The first `uv run` compiles three C++ packages of villa. They need a C++23 compiler (g++ 13 or later) and system libraries that uv does not install. On Ubuntu:
 
@@ -130,7 +148,7 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 
 | Output | Content |
 |---|---|
-| `out/ink.zarr` | OME-Zarr in scan coordinates, uint8. 0 = no sheet, 1-255 = ink probability |
+| `out/ink.zarr` | OME-Zarr in scan coordinates, uint8. 0 = no sheet, 1-255 = ink probability. With `--method lift`, 0 = no papyrus, or not covered |
 | `out/umbilicus.json` | Estimated scroll centre and its quality checks |
 | `out/cubes/` | One file per finished cube. A rerun skips them, so a crash loses at most two cubes |
 
@@ -246,6 +264,7 @@ This example is a block of 512 x 768 x 768 voxels, 75 cubes. Without `--box`, th
 - Cubes that are all zeros are skipped. For cubes that are partly zero, it reports how many there were at the end: masked papyrus, or chunks missing on disk.
 - `out/ink.zarr` grows while the run goes on. Cube files (about 25 MB each, and 36 MB for cubes of 288) are deleted once no later cube needs them, so the disk holds three or four layers of cubes (two or three with `--speed original`). The tool prints the expected peak at the start. `--keep-cubes` keeps them all.
 - To continue after a crash, run the same command again.
+- **With `--method lift`, ask for 128 voxels more on each side than you need.** It does not reach the corners of a cube, so the outer part of the range has gaps, which are 0 in the output. Neighbouring z-ranges need this overlap too.
 - **`--umbilicus` is required.** Every cube is read on its own, so a centre that this tool estimated from several cubes is refused. The file is either `{"centre_yx": [y, x]}`, in voxels of the level being read, or villa's format, `{"control_points": [{"z": 0, "y": 3500, "x": 3500}, ...]}`, in level-0 voxels and interpolated between points. The Vesuvius Challenge publishes such files for some scans, but we found none for six of the 13 scans of the 3D Ink prize. For those six, Alexey Drobkov has published [centres placed by hand](https://github.com/AlexeyDrobkovStrikesBack/herculaneum-umbilici) (MIT). Read that project's warnings first: PHerc1218 is off by up to about 7 mm between z 7500 and 9500, and PHerc0268 has two centres side by side for part of its height. We tried only the file for PHerc1447.
 
 ## Running without a GPU
@@ -274,6 +293,8 @@ Install tip: install the CPU builds of torch and torchvision together, for examp
 3. **Sheets:** surface peaks are joined to neighbours only where the height fits the local slope. A sheet has one height per column, so touching sheets stay apart.
 4. **Read:** 17 layers around each sheet go to [reader-v3](https://github.com/DomRusso2/reader-v3). Layers outside the cube are zero.
 5. **Write back:** ink goes onto a thin slab on the recto side, so it does not bleed onto the next sheet.
+
+`--method lift` replaces all of these steps: see [Yupeng Tang's method](#yupeng-tangs-method---method-lift).
 
 The original settings were fixed before any score was seen. Surface windows run one at a time: batching them was about 13% faster but changed some ink values by up to 0.76.
 
@@ -304,4 +325,4 @@ The PHerc1447 result was made with this tool. The PHerc0841 cubes came from the 
 
 ## Credits and licence
 
-This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader`, and `--readings 4` calls villa's mirror averaging (all MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in `dec31_summary_figure.png` and `modes.png`, which are therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.
+This code is MIT (see [LICENSE](LICENSE)). The original tool is by Jamie McAllister. `--method lift` is by Yupeng Tang: `ink3d_lift.py` is a copy from [vesuvius-3d-ink](https://github.com/yupengtang/vesuvius-3d-ink) with small changes (MIT). The speed modes use fused kernels from villa and port the normalisation of villa's `vc_reader`, and `--readings 4` calls villa's mirror averaging (all MIT; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It relies on villa, stos and DINOvol (Vesuvius Challenge), reader-v3 (Domenico Russo), atlas-mini-h (Samir Lerognon) and its allowed-data version (Alexander Sychev), Lift9 (Andre Burnt), and the [PHerc1447 surfaces and labels](https://huggingface.co/datasets/YoussefMoNader/ink-8um-pherc1447-surfaces) by YoussefMoNader. Those labels are CC BY-NC 4.0: they are used for scoring and appear in `dec31_summary_figure.png` and `modes.png`, which are therefore not covered by the MIT licence. No third-party weights or data are included here. The DINOvol checkpoint states no licence, and the CT scans have their own terms.

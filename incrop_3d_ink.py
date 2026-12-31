@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mesh-free 3D ink detection inside small CT crops of Herculaneum scrolls (8-9.4 um scans).
 
-Each cube, 256^3 or up to 2.5 mm, is handled on its own:
+Each cube, 256^3 or up to 2.5 mm, is handled on its own (--method lift works differently, see ink3d_lift.py):
   CT -> recto surface and normals (atlas-mini-h-allowed) -> separate sheets -> flatten 17 layers
      -> 2D ink reader (reader-v3) -> write the ink back onto the recto side of each sheet in 3D.
 No mesh or segmentation is read. The only thing shared between cubes is the scroll centre (umbilicus), which is
@@ -444,9 +444,10 @@ def load_lift(reader):
 
 
 def lift_cube(lift, raw, origin, centre):
-    """One cube -> {sheets, mask_bits, values} like process_cube, with load_lift()'s method: ink on all papyrus.
+    """One cube -> {sheets, mask_bits, values} like process_cube, with load_lift()'s method.
 
-    It finds no separate sheets, so `sheets` is 1, or 0 for a cube with hardly any papyrus.
+    It puts ink on all papyrus within 96 voxels of the cube's centre across the sheets, and 128 along them. It finds no
+    separate sheets, so `sheets` is 1, or 0 for a cube with hardly any papyrus.
     """
     if np.count_nonzero(raw) < ink3d_lift.MIN_FILL * raw.size:
         return dict(sheets=np.array(0))
@@ -455,6 +456,8 @@ def lift_cube(lift, raw, origin, centre):
     distance = np.linalg.norm(outward)
     outward = outward / distance if distance > 1 else np.array([0.0, 0.0, 1.0])
     ink = lift.one(raw, outward)
+    if not (torch.isfinite(ink).all() and torch.isfinite(lift.valid).all()):
+        raise SystemExit(f"cube {tuple(origin)}: the result holds invalid numbers")  # they would spoil its neighbours
     packed = pack(ink, lift.valid * (torch.from_numpy(raw).to(dev) > 0))
     return dict(sheets=np.array(1), mask_bits=packed["mask_bits"], values=packed["values"].astype(np.float16))
 
@@ -1015,6 +1018,8 @@ def main():
     scale = round(full[0] / shape[0])  # level-0 voxels per voxel of the level being read
     if args.z_range:
         origins = grid(shape, args.z_range, args.box)
+        if args.method == "lift":
+            print("The outer part of the range is only partly covered: ask for 128 voxels more on each side", flush=True)
     else:
         origins = [tuple(o) for o in (args.origin or [])]
         if args.origins:
