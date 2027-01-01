@@ -78,9 +78,9 @@ uv run --project "$VILLA_DIR/vesuvius" --extra models python incrop_3d_ink.py \
 - **The settings are its author's**, the same for every scroll. They were chosen on labels of the two strips, so expect less than the AUCs here on other scrolls.
 - **Differences from the original:** we use reader-v3, the reader of this tool, instead of its default argus-v3. We blend the cubes with this tool's window, and we divide by the method's weights in each cube, not after blending. The scores above include both. On a real cube, on the CPU, our copy and the original gave the same ink, bit for bit.
 - **What it needs:** `--umbilicus`, because without a surface model it cannot estimate the scroll centre. It uses the centre only to decide which side of the papyrus faces outward. For the AUCs on the two strips we gave it the centre that the default method had estimated from many cubes, which a run for the 3D Ink prize could not use. It uses cubes of 256 voxels and does not go with `--speed`, `--readings`, `--cube-size` or `--compile`.
-- **Not tested:** whether people can read more letters with it.
+- **Reading: a small gain on single letters, none shown on whole lines.** In a blind test, an AI model read 56 letters, each four times: the 22 letters of the two lines above and 34 letters of PHerc0841 from the data set [herculaneum-strips](https://huggingface.co/datasets/GreenTomato5/herculaneum-strips). Of 224 answers, 115 were right from `--method lift`, 88 from `--speed fastest`, 80 from `--speed fastest --cube-size largest --readings 4`, and 176 from the published map of the lines and the labels of the data set. The gain over `fastest` is 27 (95% interval 3 to 51). It is in the first choice only: the letter was among the first three choices about equally often (150 and 153). In whole lines, 25 of 44 letters were right from `lift` and 29 from `fastest`. We have not tested it with people.
 
-The numbers are in [lift.json](benchmark/results/lift.json) and [other_tests.json](benchmark/results/other_tests.json).
+The numbers are in [lift.json](benchmark/results/lift.json) and [other_tests.json](benchmark/results/other_tests.json), except those of the reading test, which are only here.
 
 Use the default method to keep the method and the output of the original.
 
